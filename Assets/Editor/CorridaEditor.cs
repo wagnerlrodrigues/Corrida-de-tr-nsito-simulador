@@ -5,7 +5,7 @@ using System.IO;
 using System.Reflection;
 
 // Pipeline batchmode: screenshots em edit-mode, screenshot em PlayMode e build Windows.
-// Unity -batchmode -quit -executeMethod CorridaEditor.CaptureEdit -shotMode city|accident|light
+// Unity -batchmode -quit -executeMethod CorridaEditor.CaptureEdit -shotMode city|accident|light|checkpoint|ambulance
 // Unity -batchmode -quit -executeMethod CorridaEditor.BuildWindows
 public static class CorridaEditor
 {
@@ -113,23 +113,31 @@ public static class CorridaEditor
         {
             game.SetupAccidentShot();
         }
+        else if (shotMode == "ambulance")
+        {
+            game.SetupAmbulanceShot();
+        }
+        else if (shotMode == "checkpoint")
+        {
+            game.SetupCheckpointShot();
+        }
         else if (shotMode == "light")
         {
-            // Aproximacao norte do cruzamento central: poste do jogador a direita,
+            // Aproximacao norte do cruzamento (-42,-42): poste do jogador a direita,
             // antes da faixa, verde virado p/ ele; transversal vermelha.
-            Game.Player.transform.position = new Vector3(3.1f, 0.4f, -26f);
+            Game.Player.transform.position = new Vector3(-38.9f, 0.4f, -68f);
             Game.Player.transform.rotation = Quaternion.identity;
-            cam.transform.position = new Vector3(3.1f, 5.2f, -40f);
-            cam.transform.LookAt(new Vector3(1f, 1.8f, 6f));
+            cam.transform.position = new Vector3(-38.9f, 5.2f, -82f);
+            cam.transform.LookAt(new Vector3(-43f, 1.8f, -36f));
         }
-        else // city
+        else // city: vista da cidade maior a partir de uma avenida
         {
-            Game.Player.transform.position = new Vector3(3.1f, 0.4f, -34f);
+            Game.Player.transform.position = new Vector3(45.1f, 0.4f, -120f);
             Game.Player.transform.rotation = Quaternion.identity;
-            Game.Bots[0].transform.position = new Vector3(-3.1f, 0.4f, 26f);
+            Game.Bots[0].transform.position = new Vector3(38.9f, 0.4f, -60f);
             Game.Bots[0].transform.rotation = Quaternion.Euler(0, 180f, 0);
-            cam.transform.position = new Vector3(-6f, 9f, -52f);
-            cam.transform.LookAt(new Vector3(2f, 1.5f, 14f));
+            cam.transform.position = new Vector3(42f, 20f, -168f);
+            cam.transform.LookAt(new Vector3(44f, 2f, -30f));
         }
         RenderShot(cam, shotMode);
     }

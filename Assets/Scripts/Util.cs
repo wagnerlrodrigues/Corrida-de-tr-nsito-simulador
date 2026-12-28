@@ -36,7 +36,7 @@ public static class U
         go.name = name; go.transform.SetParent(parent, false);
         go.transform.localPosition = pos; go.transform.localScale = size;
         go.GetComponent<Renderer>().sharedMaterial = Mat(c, emission);
-        if (!collider) Object.Destroy(go.GetComponent<Collider>());
+        if (!collider) Object.DestroyImmediate(go.GetComponent<Collider>());
         return go;
     }
     public static GameObject Cyl(Transform parent, string name, Vector3 pos, float r, float h, Color c, bool collider = true)
@@ -45,7 +45,7 @@ public static class U
         go.name = name; go.transform.SetParent(parent, false);
         go.transform.localPosition = pos; go.transform.localScale = new Vector3(r * 2, h / 2f, r * 2);
         go.GetComponent<Renderer>().sharedMaterial = Mat(c);
-        if (!collider) Object.Destroy(go.GetComponent<Collider>());
+        if (!collider) Object.DestroyImmediate(go.GetComponent<Collider>());
         return go;
     }
     public static GameObject Sph(Transform parent, string name, Vector3 pos, float r, Color c, float emission = 0f)
@@ -54,7 +54,7 @@ public static class U
         go.name = name; go.transform.SetParent(parent, false);
         go.transform.localPosition = pos; go.transform.localScale = Vector3.one * r * 2;
         go.GetComponent<Renderer>().sharedMaterial = Mat(c, emission);
-        Object.Destroy(go.GetComponent<Collider>());
+        Object.DestroyImmediate(go.GetComponent<Collider>());
         return go;
     }
     public static TextMesh Text(Transform parent, string txt, Vector3 pos, float size, Color c, Quaternion rot)

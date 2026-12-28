@@ -1,37 +1,62 @@
-CORRIDA DE TRANSITO SIMULADOR - V2
+CORRIDA DE TRANSITO SIMULADOR - V3
 ==================================
 Nao vence quem chega primeiro: vence quem chega com MAIS PONTOS
 respeitando as leis de transito!
 
-Circuito pela cidade com 7 CHECKPOINTS (arcos com feixe de luz:
-verde = proximo). Rota de ~4.072 m: mesmo flat-out leva mais de
-3 minutos. Todo mundo (voce e os 3 rivais) precisa abastecer!
+Cidade MAIOR (8x8 cruzamentos) e circuito desencontrado com
+8 CHECKPOINTS pequenos e atravessaveis (arcos discretos nas
+calcadas, sem colisor: passar por eles nunca bate em nada).
+Obstaculos estrategicos no meio das retas: rua interditada,
+manifestacao, bueiro explodindo, acidente de NPCs e obra com
+CHICANE de cones (reduza e faca slalom!). Rota de ~4,8-5,3 km
+com os desvios: mesmo flat-out leva ~4 minutos; obedecendo as
+leis, a corrida dura varios minutos. Todo mundo abastece!
 
 COMO JOGAR
 ----------
-Rode CorridaTransito.exe e clique em COMECAR A CORRIDA.
-Espere o sinal de largada ficar VERDE.
+Rode CorridaTransito.exe e clique em COMECAR A CORRIDA
+(ou aperte A/X/Start no controle). Espere o sinal VERDE.
 
-CONTROLES
----------
+CONTROLES - TECLADO
+-------------------
 W/setas acelera - S freia/re - A/D vira - Espaco freio de mao
 H buzina - C camera - F desce/sobe do carro - E interage
 G alterna o GPS entre a corrida e o posto mais proximo
 A pe: WASD anda (Shift corre), J/clique da soco (perde pontos)
 1/2/3 escolhas na discussao do acidente - Esc/P pausa
 
+CONTROLES - CONTROLE (Xbox / PlayStation)
+-----------------------------------------
+Analogico esquerdo: vira o carro / anda a pe
+RT (R2): acelera (analogico)    LT (L2): freia / re (analogico)
+X (Quadrado): freio de mao dirigindo / soco a pe
+A (X): interagir (bomba), confirmar, marcador do abastecimento
+B (Circulo): descer / subir do carro, voltar
+Y (Triangulo): trocar camera
+LB (L1): GPS p/ posto mais proximo (alterna) - a pe: correr
+RB (R1): buzina
+Start (Options): pausa / comecar corrida
+Acidente: A/X pedir desculpas - X/Quadrado culpar o outro -
+          Y/Triangulo chamar a policia
+Reserva: analogico direito p/ cima acelera, p/ baixo freia.
+O menu mostra "Controle detectado: <nome>". A posicao dos
+botoes pode variar por modelo/driver - se algum sair trocado
+no seu controle, avise que ajustamos o mapeamento!
+
 REGRAS (comeca com 1000 pontos)
 -------------------------------
 Checkpoint +25 | parar no vermelho +30 | dar passagem +50
 Chegar +200 + bonus de tempo | pedir desculpas +25
 Multas: velocidade acima do limite+20% -60 | furar o vermelho
-da SUA pista -80 | acidente -70 | atropelar -200 (ambulancia!)
+da SUA pista -80 | acidente -70 | atropelar -200 (ambulancia
+vem pelas ruas, socorrista recolhe o pedestre e voce segue)
 Estacionar em lugar proibido -50 | queimar a largada -100
 
 GASOLINA: o tanque dura ~metade do circuito. Pare num POSTO
-(laranja no minimapa, tecla G mostra a rota), estacione na vaga
-amarela, desca (F), va ate a bomba, aperte E e pare o marcador
-na zona VERDE. Os rivais tambem abastecem de verdade!
+(6 na cidade, laranja no minimapa, G/LB mostra a rota),
+estacione na vaga amarela, desca (F/B), va ate a bomba,
+aperte E/A e pare o marcador na zona VERDE. Os rivais tambem
+abastecem de verdade: desviam, descem e vao a bomba!
 
 SEMAFOROS: multa so ao cruzar a linha de parada da SUA pista
 no vermelho. O HUD mostra o estado do seu proximo sinal.

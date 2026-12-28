@@ -10,7 +10,7 @@ public enum FuelPhase { None, ToStation, Parking, DriverOut, Refueling, DriverBa
 public class Car : MonoBehaviour
 {
     public const float PlayerMaxSpeed = 20.5f;      // 74 km/h
-    public const float FuelPerMeter = 0.044f;       // tanque 100 = ~2.273 m (~56% da rota)
+    public const float FuelPerMeter = 0.034f;       // tanque 100 = ~2.941 m (~55% da rota V3 c/ desvios)
     public string DriverName = "Voce";
     public Color DriverColor = Color.blue;
     public bool IsPlayer, IsBot, IsTraffic, IsAmbulance;
@@ -22,10 +22,11 @@ public class Car : MonoBehaviour
     public float SteerVisual;
     public List<Vector3> Route = new List<Vector3>();
     public int WpIndex;
-    public int CheckpointIndex;                     // proximo checkpoint (7 = chegada)
+    public int CheckpointIndex;                     // proximo checkpoint (8 = chegada)
     public float CruiseSpeed = 12f;
     public float Compliance = 0.85f;
-    public Vector3 AmbTarget; public bool AmbArrived;
+    public Vector3 AmbTarget; public bool AmbArrived; public bool AmbDeparting;
+    Renderer ambLightR, ambLightB;
     // Abastecimento
     public FuelPhase Phase = FuelPhase.None;
     public Station FuelStation;
@@ -71,7 +72,12 @@ public class Car : MonoBehaviour
         {
             U.Box(transform, "Cruz1", new Vector3(0, 1.45f, -0.2f), new Vector3(0.9f, 0.12f, 0.3f), new Color(0.9f, 0.1f, 0.1f), false, 0.3f);
             U.Box(transform, "Cruz2", new Vector3(0, 1.45f, -0.2f), new Vector3(0.3f, 0.12f, 0.9f), new Color(0.9f, 0.1f, 0.1f), false, 0.3f);
-            U.Box(transform, "Sirene", new Vector3(0, 1.62f, 0.7f), new Vector3(1.1f, 0.22f, 0.4f), new Color(0.2f, 0.4f, 1f), false, 1.2f);
+            var slR = U.Box(transform, "SireneVermelha", new Vector3(-0.32f, 1.62f, 0.7f), new Vector3(0.55f, 0.22f, 0.4f), new Color(1f, 0.15f, 0.12f), false);
+            slR.GetComponent<Renderer>().sharedMaterial = U.UniqueMat(new Color(1f, 0.15f, 0.12f));
+            ambLightR = slR.GetComponent<Renderer>();
+            var slB = U.Box(transform, "SireneAzul", new Vector3(0.32f, 1.62f, 0.7f), new Vector3(0.55f, 0.22f, 0.4f), new Color(0.2f, 0.4f, 1f), false);
+            slB.GetComponent<Renderer>().sharedMaterial = U.UniqueMat(new Color(0.2f, 0.4f, 1f));
+            ambLightB = slB.GetComponent<Renderer>();
             U.Text(transform, "AMBULANCIA", new Vector3(0.98f, 0.95f, -0.2f), 0.05f, new Color(0.85f, 0.1f, 0.1f), Quaternion.Euler(0, 90, 0));
         }
     }
@@ -181,20 +187,23 @@ public class Car : MonoBehaviour
         float throttle = 0f, steer = 0f;
         if (canDrive)
         {
-            throttle = Input.GetAxisRaw("Vertical");
-            steer = Input.GetAxisRaw("Horizontal");
             if (Input.GetKey(KeyCode.W) || Input.GetKey(KeyCode.UpArrow)) throttle = 1f;
             if (Input.GetKey(KeyCode.S) || Input.GetKey(KeyCode.DownArrow)) throttle = -1f;
             if (Input.GetKey(KeyCode.A) || Input.GetKey(KeyCode.LeftArrow)) steer = -1f;
             if (Input.GetKey(KeyCode.D) || Input.GetKey(KeyCode.RightArrow)) steer = 1f;
-            float padX = Input.GetAxis("Horizontal");
-            if (Mathf.Abs(padX) > 0.15f && steer == 0f) steer = padX;
+            // Controle: analogico esquerdo vira, RT acelera, LT freia/re (analogico)
+            float padSteer = Pad.Steer;
+            if (Mathf.Abs(padSteer) > 0.02f) steer = padSteer;
+            float padGas, padBrake;
+            Pad.Pedals(out padGas, out padBrake);
+            if (padGas > 0.02f) throttle = Mathf.Max(throttle, padGas);
+            if (padBrake > 0.02f) throttle = -padBrake;
         }
         SteerVisual = Mathf.Lerp(SteerVisual, steer, dt * 8f);
-        bool handbrake = canDrive && Input.GetKey(KeyCode.Space);
+        bool handbrake = canDrive && (Input.GetKey(KeyCode.Space) || Pad.HandbrakeHeld);
         if (Fuel <= 0f && throttle > 0f) throttle = 0f;
         if (throttle > 0f) Speed += (Speed < 0f ? 20f : 10.5f) * throttle * dt;
-        else if (throttle < 0f) Speed += (Speed > 0.5f ? -19f : -7f) * dt;
+        else if (throttle < 0f) Speed += (Speed > 0.5f ? 19f : 7f) * throttle * dt;
         else Speed = Mathf.MoveTowards(Speed, 0f, 2.2f * dt);
         if (handbrake) Speed = Mathf.MoveTowards(Speed, 0f, 16f * dt);
         Speed = Mathf.Clamp(Speed, -8f, PlayerMaxSpeed);
@@ -236,7 +245,7 @@ public class Car : MonoBehaviour
         float distStation;
         Station st = NearestStation(out distStation);
         float rangeLeft = Fuel / FuelPerMeter;
-        if (Fuel < 11f || rangeLeft < distStation + 110f) StartRefuel(st);
+        if (Fuel < 16f || rangeLeft < distStation + 230f) StartRefuel(st);
     }
     public void StartRefuel(Station st)
     {
@@ -380,6 +389,23 @@ public class Car : MonoBehaviour
         if (laneFlipTimer > 0f) laneFlipTimer -= dt;
         float laneOff = laneFlipTimer > 0f ? -3.1f : 3.1f;
         Vector3 target = (toStation && lastWp) ? wp : wp + City.RightOf(dir) * laneOff;
+        // Chicane de obra: slalom devagar entre os cones (bots e autodrive)
+        bool inChicane = false;
+        foreach (var cz in City.Chicanes)
+        {
+            Vector3 rel = transform.position - cz.Center; rel.y = 0;
+            float along = Vector3.Dot(rel, cz.Dir);
+            float lat = Vector3.Dot(rel, City.RightOf(cz.Dir));
+            if (Mathf.Abs(along) < cz.Length / 2f + 10f && Mathf.Abs(lat) < City.RoadW / 2f + 3f &&
+                Vector3.Dot(transform.forward, cz.Dir) > 0.4f)
+            {
+                inChicane = true;
+                float ahead = along + 13f;
+                float off = Mathf.Sin((ahead + 18f) / 18f * Mathf.PI) * 3.1f;
+                target = cz.Center + cz.Dir * ahead + City.RightOf(cz.Dir) * off;
+                break;
+            }
+        }
         Vector3 toT = target - transform.position; toT.y = 0f;
         float desiredYaw = Mathf.Atan2(toT.x, toT.z) * Mathf.Rad2Deg;
         float yaw = transform.eulerAngles.y;
@@ -388,6 +414,7 @@ public class Car : MonoBehaviour
         SteerVisual = Mathf.Clamp(diff / 40f, -1f, 1f);
 
         float targetSpeed = CruiseSpeed;
+        if (inChicane) targetSpeed = Mathf.Min(targetSpeed, 6.5f);
         if (IsRacer) // IA respeita o limite da via (+15%, dentro da margem de 20%)
             targetSpeed = Mathf.Min(targetSpeed, City.SpeedLimitAt(transform.position) * 1.18f / 3.6f);
         if (Mathf.Abs(diff) > 35f) targetSpeed = 7f;
@@ -442,11 +469,19 @@ public class Car : MonoBehaviour
             if (d.magnitude < 8.5f && Vector3.Dot(transform.forward, d.normalized) > 0.72f)
                 targetSpeed = Mathf.Min(targetSpeed, Mathf.Max(0f, Mathf.Abs(other.Speed) - 1f));
         }
-        // Anti-travamento: parado em fila (sem ser sinal vermelho) -> muda de faixa e passa
-        if (!stoppingAtRed && Mathf.Abs(Speed) < 0.8f && targetSpeed < 0.8f && Game.RaceStarted)
+        // Anti-travamento: parado em fila/cone (sem ser sinal vermelho) ->
+        // muda de faixa, desloca p/ o lado livre e retoma (nunca fica preso).
+        if (!stoppingAtRed && Mathf.Abs(Speed) < 0.8f && Game.RaceStarted &&
+            (targetSpeed < 0.8f || targetSpeed > 2f))
         {
             stuckTimer += dt;
-            if (stuckTimer > 4f) { stuckTimer = 0f; laneFlipTimer = 9f; }
+            if (stuckTimer > 3.5f)
+            {
+                stuckTimer = 0f; laneFlipTimer = 9f;
+                Vector3 side = City.RightOf(transform.forward) * (laneFlipTimer > 0f ? -2.6f : 2.6f);
+                transform.position += side;
+                Speed = 4.5f;
+            }
         }
         else stuckTimer = 0f;
         float accel = targetSpeed > Speed ? 8f : 15f;
@@ -463,14 +498,60 @@ public class Car : MonoBehaviour
         else if (roll < 0.20) Game.BotScore(this, 50, "deu passagem ao pedestre");
     }
 
+    // Ambulancia segue a ROTA PELAS RUAS (waypoints do grafo) ate o alvo final;
+    // nunca corta pelo quarteirao. AmbArrived quando para no alvo.
     void DriveAmbulance(float dt)
     {
-        Vector3 to = AmbTarget - transform.position; to.y = 0f;
-        if (to.magnitude < 4f) { AmbArrived = true; Speed = Mathf.MoveTowards(Speed, 0f, 16f * dt); return; }
+        // Luzes de emergencia piscando alternadas
+        bool blink = (Time.time * 2.6f) % 1f < 0.5f;
+        if (ambLightR != null)
+        {
+            ambLightR.sharedMaterial.color = blink ? new Color(1f, 0.15f, 0.12f) : new Color(0.35f, 0.08f, 0.06f);
+            ambLightR.sharedMaterial.SetColor("_EmissionColor", blink ? new Color(1f, 0.15f, 0.12f) * 1.8f : Color.black);
+        }
+        if (ambLightB != null)
+        {
+            ambLightB.sharedMaterial.color = blink ? new Color(0.08f, 0.14f, 0.4f) : new Color(0.2f, 0.4f, 1f);
+            ambLightB.sharedMaterial.SetColor("_EmissionColor", blink ? Color.black : new Color(0.2f, 0.4f, 1f) * 1.8f);
+        }
+        if (AmbArrived) { Speed = Mathf.MoveTowards(Speed, 0f, 16f * dt); return; }
+        Vector3 target = AmbTarget;
+        bool finalLeg = true;
+        if (Route != null && WpIndex < Route.Count)
+        {
+            target = Route[WpIndex];
+            finalLeg = false;
+            Vector3 toWp = target - transform.position; toWp.y = 0;
+            if (toWp.magnitude < 6f) { WpIndex++; return; }
+            // faixa da direita no caminho pelas ruas
+            Vector3 d = toWp.normalized;
+            target = target + City.RightOf(d) * 3.1f;
+        }
+        Vector3 to = target - transform.position; to.y = 0f;
+        float dist = to.magnitude;
+        if (finalLeg && dist < 3.2f)
+        {
+            AmbArrived = true;
+            Speed = Mathf.MoveTowards(Speed, 0f, 16f * dt);
+            return;
+        }
         float desiredYaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
         float yaw = transform.eulerAngles.y;
-        transform.rotation = Quaternion.Euler(0, yaw + Mathf.Clamp(Mathf.DeltaAngle(yaw, desiredYaw), -70f * dt, 70f * dt), 0);
-        Speed = Mathf.MoveTowards(Speed, 15f, 9f * dt);
+        transform.rotation = Quaternion.Euler(0, yaw + Mathf.Clamp(Mathf.DeltaAngle(yaw, desiredYaw), -78f * dt, 78f * dt), 0);
+        SteerVisual = Mathf.Clamp(Mathf.DeltaAngle(yaw, desiredYaw) / 40f, -1f, 1f);
+        float cruise = AmbDeparting ? 14f : 16.5f;
+        if (Mathf.Abs(Mathf.DeltaAngle(yaw, desiredYaw)) > 35f) cruise = 7.5f;
+        if (finalLeg) cruise = Mathf.Min(cruise, Mathf.Clamp(dist * 1.4f, 2.5f, cruise));
+        // Nao empurra carro parado na frente (exceto o do jogador, que espera)
+        foreach (var other in Game.AllCars)
+        {
+            if (other == this || other.IsPlayer) continue;
+            Vector3 dd = other.transform.position - transform.position;
+            if (dd.magnitude < 8f && Vector3.Dot(transform.forward, dd.normalized) > 0.72f &&
+                Vector3.Dot(transform.forward, other.Forward) > 0.3f)
+                cruise = Mathf.Min(cruise, Mathf.Max(0f, Mathf.Abs(other.Speed) - 1f));
+        }
+        Speed = Mathf.MoveTowards(Speed, cruise, (cruise > Speed ? 9f : 15f) * dt);
     }
 
     void OnCollisionEnter(Collision col)

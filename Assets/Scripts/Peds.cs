@@ -127,10 +127,10 @@ public static class Peds
             new Color(0.95f,0.8f,0.25f), new Color(0.75f,0.4f,0.9f), new Color(0.95f,0.55f,0.2f), Color.white };
         float[] bc = City.BlockCenters;
         // Pedestres andando nas calcadas (contorno dos quarteiroes)
-        for (int i = 0; i < 24; i++)
+        for (int i = 0; i < 30; i++)
         {
-            float cx = bc[rnd.Next(6)], cz = bc[rnd.Next(6)];
-            float o = 29f;
+            float cx = bc[rnd.Next(bc.Length)], cz = bc[rnd.Next(bc.Length)];
+            float o = 34f;
             var path = new List<Vector3> {
                 new Vector3(cx-o,0,cz-o), new Vector3(cx+o,0,cz-o), new Vector3(cx+o,0,cz+o), new Vector3(cx-o,0,cz+o) };
             int start = rnd.Next(4);
@@ -140,14 +140,16 @@ public static class Peds
         // Pedestres na faixa pedindo passagem (acenando), ao longo das ruas do circuito.
         // Cada um atravessa uma rua horizontal (avenida 60) de norte p/ sul ou vice-versa.
         Vector3[,] spots = {
-            { new Vector3(-120f,0,236.5f), new Vector3(-120f,0,219.5f) },
-            { new Vector3(90f,0,143.5f),   new Vector3(90f,0,160.5f) },
-            { new Vector3(-40f,0,84.5f),   new Vector3(-40f,0,67.5f) },
-            { new Vector3(150f,0,-8.5f),   new Vector3(150f,0,8.5f) },
-            { new Vector3(-160f,0,-67.5f), new Vector3(-160f,0,-84.5f) },
-            { new Vector3(30f,0,-160.5f),  new Vector3(30f,0,-143.5f) },
-            { new Vector3(-80f,0,-219.5f), new Vector3(-80f,0,-236.5f) },
-            { new Vector3(-236.5f,0,60f),  new Vector3(-219.5f,0,60f) },
+            { new Vector3(-252f,0,302.5f), new Vector3(-252f,0,285.5f) },
+            { new Vector3(84f,0,201.5f),   new Vector3(84f,0,218.5f) },
+            { new Vector3(-84f,0,134.5f),  new Vector3(-84f,0,117.5f) },
+            { new Vector3(168f,0,-50.5f),  new Vector3(168f,0,-33.5f) },
+            { new Vector3(-168f,0,-33.5f), new Vector3(-168f,0,-50.5f) },
+            { new Vector3(0f,0,-134.5f),   new Vector3(0f,0,-117.5f) },
+            { new Vector3(-84f,0,-218.5f), new Vector3(-84f,0,-201.5f) },
+            { new Vector3(168f,0,-285.5f), new Vector3(168f,0,-302.5f) },
+            { new Vector3(-302.5f,0,84f),  new Vector3(-285.5f,0,84f) },
+            { new Vector3(285.5f,0,-168f), new Vector3(302.5f,0,-168f) },
         };
         for (int i = 0; i < spots.GetLength(0); i++)
         {
