@@ -1039,8 +1039,8 @@ public class Game : MonoBehaviour
         OnFoot = true;
         var rig = EnsurePlayerDriver();
         rig.Go.SetActive(true); rig.Gone = false; rig.Fallen = false;
-        rig.Go.transform.position = new Vector3(st.PumpPos.x - 1.6f, 0f, st.PumpPos.z);
-        rig.Go.transform.rotation = Quaternion.Euler(0, 90f, 0); // virado p/ bomba (leste)
+        rig.Go.transform.position = new Vector3(st.ParkPos.x + 2.5f, 0f, st.ParkPos.z - 5.5f);
+        rig.Go.transform.rotation = Quaternion.identity; // virado p/ carro/posto (norte)
         SnapCamera();
     }
 
