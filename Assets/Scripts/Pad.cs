@@ -20,11 +20,12 @@ public static class PadMath
         float d = Deadzone(v, 0.16f);
         return Mathf.Sign(d) * Mathf.Pow(Mathf.Abs(d), 1.35f);
     }
-    // Xbox: eixo combinado dos gatilhos (LT positivo, RT negativo).
+    // Eixo combinado dos gatilhos (3o eixo): RT positivo, LT negativo
+    // (confirmado no controle generico do Wagner; o sinal anterior invertia).
     public static void TriggersXbox(float combined, out float throttle, out float brake)
     {
-        throttle = Mathf.Clamp01(-combined);
-        brake = Mathf.Clamp01(combined);
+        throttle = Mathf.Clamp01(combined);
+        brake = Mathf.Clamp01(-combined);
     }
     // PlayStation: gatilhos em eixos separados, -1 solto .. +1 apertado.
     public static void TriggersPS(float ltRaw, float rtRaw, out float throttle, out float brake)
@@ -94,11 +95,104 @@ public static class Pad
     {
         try { return Input.GetAxisRaw(name); } catch { return 0f; }
     }
+    // Eixos varridos pela calibracao (indices 0..9 = eixos 1..10 do Unity).
+    public static readonly string[] AxisNames = {
+        "PadLX", "PadLY", "PadAxis2", "PadAxis3", "PadAxis4",
+        "PadAxis5", "PadAxis6", "PadAxis7", "PadAxis8", "PadAxis9" };
+    public static float[] ReadAllAxes()
+    {
+        var v = new float[AxisNames.Length];
+        for (int i = 0; i < v.Length; i++) v[i] = Axis(AxisNames[i]);
+        return v;
+    }
+    public static bool[] ReadAllButtons()
+    {
+        var b = new bool[20];
+        for (int i = 0; i < b.Length; i++) b[i] = Input.GetKey(KeyCode.JoystickButton0 + i);
+        return b;
+    }
+
+    // ---- Calibracao salva (controle generico) ----
+    static bool calibLoaded;
+    public static bool IsCalibrated { get { LoadCalibration(); return calibOn; } }
+    static bool calibOn;
+    static bool gasIsAxis, brakeIsAxis;
+    static int gasIdx, brakeIdx, confirmBtn = -1, backBtn = -1, steerAxis = -1;
+    static float gasSign = 1f, brakeSign = 1f, gasRest, brakeRest, steerMul = 1f;
+    static void LoadCalibration()
+    {
+        if (calibLoaded) return;
+        calibLoaded = true;
+        calibOn = PlayerPrefs.GetInt("pad_calibrated", 0) == 1;
+        if (!calibOn) return;
+        gasIsAxis = PlayerPrefs.GetInt("pad_gas_axis", 1) == 1;
+        gasIdx = PlayerPrefs.GetInt("pad_gas_idx", 2);
+        gasSign = PlayerPrefs.GetFloat("pad_gas_sign", 1f);
+        gasRest = PlayerPrefs.GetFloat("pad_gas_rest", 0f);
+        brakeIsAxis = PlayerPrefs.GetInt("pad_brake_axis", 1) == 1;
+        brakeIdx = PlayerPrefs.GetInt("pad_brake_idx", 2);
+        brakeSign = PlayerPrefs.GetFloat("pad_brake_sign", -1f);
+        brakeRest = PlayerPrefs.GetFloat("pad_brake_rest", 0f);
+        confirmBtn = PlayerPrefs.GetInt("pad_confirm_btn", -1);
+        backBtn = PlayerPrefs.GetInt("pad_back_btn", -1);
+        steerAxis = PlayerPrefs.GetInt("pad_steer_axis", -1);
+        steerMul = PlayerPrefs.GetFloat("pad_steer_mul", 1f);
+    }
+    public static void SaveCalibration(bool gAxis, int gIdx, float gSign, float gRest,
+        bool bAxis, int bIdx, float bSign, float bRest, int confirm, int back,
+        int steerAx, float steerMultiplier)
+    {
+        calibLoaded = true; calibOn = true;
+        gasIsAxis = gAxis; gasIdx = gIdx; gasSign = gSign; gasRest = gRest;
+        brakeIsAxis = bAxis; brakeIdx = bIdx; brakeSign = bSign; brakeRest = bRest;
+        confirmBtn = confirm; backBtn = back; steerAxis = steerAx; steerMul = steerMultiplier;
+        PlayerPrefs.SetInt("pad_calibrated", 1);
+        PlayerPrefs.SetInt("pad_gas_axis", gAxis ? 1 : 0);
+        PlayerPrefs.SetInt("pad_gas_idx", gIdx);
+        PlayerPrefs.SetFloat("pad_gas_sign", gSign);
+        PlayerPrefs.SetFloat("pad_gas_rest", gRest);
+        PlayerPrefs.SetInt("pad_brake_axis", bAxis ? 1 : 0);
+        PlayerPrefs.SetInt("pad_brake_idx", bIdx);
+        PlayerPrefs.SetFloat("pad_brake_sign", bSign);
+        PlayerPrefs.SetFloat("pad_brake_rest", bRest);
+        PlayerPrefs.SetInt("pad_confirm_btn", confirm);
+        PlayerPrefs.SetInt("pad_back_btn", back);
+        PlayerPrefs.SetInt("pad_steer_axis", steerAx);
+        PlayerPrefs.SetFloat("pad_steer_mul", steerMultiplier);
+        PlayerPrefs.Save();
+    }
+    public static void ClearCalibration()
+    {
+        calibLoaded = true; calibOn = false;
+        confirmBtn = -1; backBtn = -1; steerAxis = -1;
+        PlayerPrefs.SetInt("pad_calibrated", 0);
+        PlayerPrefs.Save();
+    }
+    public static string CalibrationSummary
+    {
+        get
+        {
+            LoadCalibration();
+            if (!calibOn) return "padrao (" + LayoutLabel + ")";
+            return "calibrado: acelerar=" + (gasIsAxis ? "eixo " + (gasIdx + 1) : "botao " + gasIdx) +
+                   " frear=" + (brakeIsAxis ? "eixo " + (brakeIdx + 1) : "botao " + brakeIdx) +
+                   " confirmar=botao " + confirmBtn + " voltar=botao " + backBtn;
+        }
+    }
     static bool BtnDown(int idx) { return Input.GetKeyDown(KeyCode.JoystickButton0 + idx); }
     static bool BtnHeld(int idx) { return Input.GetKey(KeyCode.JoystickButton0 + idx); }
 
     // --- Analogicos ---
-    public static float Steer { get { return PadMath.SteerCurve(Axis("PadLX")); } }
+    public static float Steer
+    {
+        get
+        {
+            LoadCalibration();
+            if (calibOn && steerAxis >= 0)
+                return PadMath.SteerCurve(Axis(AxisNames[steerAxis]) * steerMul);
+            return PadMath.SteerCurve(Axis("PadLX"));
+        }
+    }
     public static Vector2 MoveStick
     {
         get
@@ -110,6 +204,20 @@ public static class Pad
     // RT acelera, LT freia/re. Reserva: analogico direito p/ cima/baixo.
     public static void Pedals(out float throttle, out float brake)
     {
+        LoadCalibration();
+        if (calibOn)
+        {
+            // Bindings calibrados pelo jogador (qualquer controle generico).
+            throttle = PadCalib.BindingValue(gasIsAxis,
+                gasIsAxis ? Axis(AxisNames[gasIdx]) : 0f, gasRest, gasSign,
+                !gasIsAxis && BtnHeld(gasIdx));
+            brake = PadCalib.BindingValue(brakeIsAxis,
+                brakeIsAxis ? Axis(AxisNames[brakeIdx]) : 0f, brakeRest, brakeSign,
+                !brakeIsAxis && BtnHeld(brakeIdx));
+            if (throttle < 0.04f) throttle = 0f;
+            if (brake < 0.04f) brake = 0f;
+            return;
+        }
         if (Map.PlayStation)
         {
             PadMath.TriggersPS(Axis("PadAxis3"), Axis("PadAxis4"), out throttle, out brake);
@@ -121,12 +229,12 @@ public static class Pad
         }
         else
         {
+            // Padrao: 3o eixo combinado (RT positivo / LT negativo).
+            // Nao usamos os eixos separados 9/10: em controle generico eles
+            // podem vir trocados e inverteriam o pedal. Quem tiver problema
+            // usa a tela "Calibrar controle" do menu.
             PadMath.TriggersXbox(Axis("PadAxis2"), out throttle, out brake);
-            // Gatilhos separados (eixos 9/10) quando o driver os expoe
-            float rt = Axis("PadAxis9"), lt = Axis("PadAxis8");
-            if (rt > 0.12f) throttle = Mathf.Max(throttle, Mathf.Clamp01(rt));
-            if (lt > 0.12f) brake = Mathf.Max(brake, Mathf.Clamp01(lt));
-            float ry = PadMath.Deadzone(Axis("PadAxis4")); // analogico direito Y
+            float ry = PadMath.Deadzone(Axis("PadAxis4")); // analogico direito Y (reserva)
             if (ry > 0.1f) throttle = Mathf.Max(throttle, ry);
             if (ry < -0.1f) brake = Mathf.Max(brake, -ry);
         }
@@ -135,10 +243,10 @@ public static class Pad
     }
 
     // --- Botoes (contextuais, mesmo significado nos dois layouts) ---
-    public static bool ConfirmDown { get { return BtnDown(Map.Confirm); } }
-    public static bool BackDown { get { return BtnDown(Map.Back); } }
-    public static bool InteractDown { get { return BtnDown(Map.Confirm); } }
-    public static bool ExitCarDown { get { return BtnDown(Map.Back); } }
+    public static bool ConfirmDown { get { LoadCalibration(); return BtnDown(calibOn && confirmBtn >= 0 ? confirmBtn : Map.Confirm); } }
+    public static bool BackDown { get { LoadCalibration(); return BtnDown(calibOn && backBtn >= 0 ? backBtn : Map.Back); } }
+    public static bool InteractDown { get { return ConfirmDown; } }
+    public static bool ExitCarDown { get { return BackDown; } }
     public static bool PunchDown { get { return BtnDown(Map.Punch); } }
     public static bool HandbrakeHeld { get { return BtnHeld(Map.Punch); } } // X/Quadrado dirigindo
     public static bool CameraDown { get { return BtnDown(Map.Camera); } }
@@ -146,16 +254,48 @@ public static class Pad
     public static bool HornDown { get { return BtnDown(Map.Horn); } }
     public static bool PauseDown { get { return BtnDown(Map.Pause); } }
     public static bool RunHeld { get { return BtnHeld(Map.Run) || BtnHeld(Map.Gps); } }
-    public static bool MenuStartDown { get { return BtnDown(Map.Confirm) || BtnDown(Map.Pause); } }
+    public static bool MenuStartDown { get { return ConfirmDown || BtnDown(Map.Pause); } }
     // Escolhas do dialogo de acidente: 1 desculpas / 2 culpar / 3 policia (0 = nenhuma)
     public static int DialogueChoiceDown
     {
         get
         {
-            if (BtnDown(Map.Choice1)) return 1;
+            if (ConfirmDown) return 1;
             if (BtnDown(Map.Choice2)) return 2;
             if (BtnDown(Map.Choice3)) return 3;
             return 0;
         }
+    }
+}
+
+// Deteccao p/ tela de calibracao (funcoes puras, testaveis com valores simulados).
+public static class PadCalib
+{
+    // Maior desvio de eixo em relacao a linha de base; true se passar do limiar.
+    public static bool DetectAxis(float[] values, float[] baseline, float threshold,
+        out int index, out float sign, out float magnitude)
+    {
+        index = -1; sign = 0f; magnitude = 0f;
+        for (int i = 0; i < values.Length; i++)
+        {
+            float d = values[i] - baseline[i];
+            if (Mathf.Abs(d) > magnitude) { magnitude = Mathf.Abs(d); index = i; sign = Mathf.Sign(d); }
+        }
+        return index >= 0 && magnitude >= threshold;
+    }
+    // Primeiro botao apertado que nao estava apertado na linha de base.
+    public static int DetectButton(bool[] pressed, bool[] baseline)
+    {
+        for (int i = 0; i < pressed.Length; i++)
+            if (pressed[i] && (baseline == null || !baseline[i])) return i;
+        return -1;
+    }
+    // Valor normalizado 0..1 de um gatilho calibrado (eixo ou botao).
+    public static float BindingValue(bool isAxis, float axisValue, float rest, float sign, bool buttonHeld)
+    {
+        if (!isAxis) return buttonHeld ? 1f : 0f;
+        float range = sign > 0 ? (1f - rest) : (rest + 1f);
+        if (range < 0.2f) range = 0.2f;
+        return Mathf.Clamp01((axisValue - rest) * sign / range);
     }
 }

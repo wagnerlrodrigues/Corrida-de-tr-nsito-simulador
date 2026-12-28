@@ -523,8 +523,8 @@ public static class City
         float bw = half * 2f + 0.6f;
         U.Box(g.transform, "Banner", new Vector3(0, h - 0.45f, back),
             new Vector3(bw, big ? 1.25f : 0.85f, 0.35f), color, false, 0.2f);
+        // Texto so do lado de quem chega (dois textos se sobrepunham espelhados).
         U.Text(g.transform, label, new Vector3(0, h - 0.45f, back - 0.28f), big ? 0.16f : 0.105f, Color.white, Quaternion.identity);
-        U.Text(g.transform, label, new Vector3(0, h - 0.45f, back + 0.28f), big ? 0.16f : 0.105f, Color.white, Quaternion.Euler(0, 180, 0));
         if (checker)
             for (int i = 0; i < 8; i++)
                 U.Box(g.transform, "Quad", new Vector3(-7f + i * 2f, h - 1.35f, back), new Vector3(2f, 0.5f, 0.4f), i % 2 == 0 ? Color.white : Color.black, false);

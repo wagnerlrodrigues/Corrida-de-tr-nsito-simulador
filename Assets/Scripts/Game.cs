@@ -2,7 +2,7 @@ using UnityEngine;
 using System.Collections.Generic;
 using UnityEngine.SceneManagement;
 
-public enum GameState { Menu, Countdown, Racing, Paused, Dialogue, FuelGame, Finished }
+public enum GameState { Menu, Countdown, Racing, Paused, Dialogue, FuelGame, Finished, Calibrate }
 
 // Regras, pontuacao, HUD, GPS, checkpoints, eventos e audio procedural.
 // Testes automatizados: -corridaTest fuel|race grava Builds/test-<modo>.log
@@ -50,6 +50,12 @@ public class Game : MonoBehaviour
     GUIStyle title, big, mid, small, feedStyle, btn;
     Texture2D whiteTex, circleTex, arrowTex;
     float camYaw;
+    // calibracao do controle
+    int calibStep; float calibTimer, calibHoldT; bool calibWaitRelease;
+    float[] calibBaseline; bool[] calibBtnBase;
+    bool cGasAxis, cBrakeAxis; int cGasIdx, cBrakeIdx, cConfirm = -1, cBack = -1, cSteerAxis = -1;
+    float cGasSign, cBrakeSign, cGasRest, cBrakeRest, cSteerMul = 1f;
+    string calibMsg = "";
     // testes
     List<string> testLog = new List<string>();
     float testSimTime; bool testDone; int testStage;
@@ -620,6 +626,8 @@ public class Game : MonoBehaviour
         var ped = Peds.Crosswalks[3].Rig;
         ped.Fallen = true; ped.Go.SetActive(true);
         ped.Go.transform.position = new Vector3(1.2f, 0f, -42f);
+        ped.Body.localRotation = Quaternion.Euler(-86f, 0, 0);
+        ped.Body.localPosition = new Vector3(0, 0.25f, 0);
         ambulance = SpawnCar(new Vector3(7f, 0.4f, -38.9f), 270f, Color.white,
             "Ambulancia", false, false, false, true);
         ambulance.AmbArrived = true;
@@ -672,12 +680,14 @@ public class Game : MonoBehaviour
         }
         if (sirenSrc != null) sirenSrc.volume = ambulance != null ? 0.22f : 0f;
 
+        if (State == GameState.Calibrate) { UpdateCalibrate(dt); return; }
         if (State == GameState.Menu)
         {
             float a = Time.time * 0.04f;
             cam.transform.position = new Vector3(Mathf.Cos(a) * 430f, 165f, Mathf.Sin(a) * 430f);
             cam.transform.LookAt(new Vector3(0f, 4f, 0f));
-            if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space) || Pad.MenuStartDown) StartRace();
+            if (Input.GetKeyDown(KeyCode.K)) BeginCalibrate();
+            else if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space) || Pad.MenuStartDown) StartRace();
             return;
         }
         if (Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyDown(KeyCode.P) || Pad.PauseDown ||
@@ -716,6 +726,7 @@ public class Game : MonoBehaviour
             if (fuelMarker > 1f) { fuelMarker = 1f; fuelDir = -1f; }
             if (fuelMarker < 0f) { fuelMarker = 0f; fuelDir = 1f; }
             if (Input.GetKeyDown(KeyCode.E) || Input.GetKeyDown(KeyCode.Space) || Pad.ConfirmDown) ResolveFuelMarker();
+            else if (Pad.BackDown || Input.GetKeyDown(KeyCode.Escape)) CancelFuelGame();
         }
         if ((Input.GetKeyDown(KeyCode.G) || Pad.GpsDown) && State == GameState.Racing) ToggleGpsStation();
 
@@ -732,7 +743,7 @@ public class Game : MonoBehaviour
             CheckCheckpoints();
             CheckFinishes();
         }
-        if (Input.GetKeyDown(KeyCode.C) || Pad.CameraDown) camMode = (camMode + 1) % 3;
+        if (Input.GetKeyDown(KeyCode.C) || Pad.CameraDown) { camMode = (camMode + 1) % 3; SnapCamera(); }
         if ((Input.GetKeyDown(KeyCode.H) || Pad.HornDown) && !OnFoot)
         {
             Fx(hornClip);
@@ -829,13 +840,15 @@ public class Game : MonoBehaviour
         rig.Go.SetActive(true); rig.Gone = false; rig.Fallen = false;
         rig.Go.transform.position = new Vector3(side.x, 0f, side.z);
         rig.Go.transform.rotation = Player.transform.rotation;
-        AddFeed("A pe: WASD anda, J/clique soco, F volta ao carro, E interage", Color.white);
+        SnapCamera(); // camera atras do personagem na hora (sem vista diagonal/de cima)
+        AddFeed("A pe: WASD/analogico anda, J/X soco, F/B volta ao carro, E/A interage", Color.white);
     }
     public bool EnterCar()
     {
         if (!OnFoot || driver == null) return false;
         if (Vector3.Distance(driver.Go.transform.position, Player.transform.position) > 4.5f) return false;
         OnFoot = false; driver.Go.SetActive(false);
+        SnapCamera(); // restaura o modo de camera do carro (inclusive o de cima)
         return true;
     }
     public bool TryPumpInteract()
@@ -860,6 +873,15 @@ public class Game : MonoBehaviour
         State = GameState.Racing;
     }
     public void SetFuelMarkerForTest(float v) { fuelMarker = v; }
+    // Sai do quick event sem abastecer (B/Circulo no controle, Esc no teclado).
+    public void CancelFuelGame()
+    {
+        if (State != GameState.FuelGame) return;
+        State = GameState.Racing;
+        AddFeed("Abastecimento cancelado", Color.white);
+    }
+    public void SetCamModeForTest(int m) { camMode = m; SnapCamera(); }
+    public Camera GameCamera { get { return cam; } }
 
     void HandleOnFoot(float dt)
     {
@@ -944,6 +966,38 @@ public class Game : MonoBehaviour
         gpsLine.SetPositions(pts.ToArray());
     }
 
+    // Posicao/olhar desejados da camera conforme modo (carro/a pe/de cima).
+    void CameraDesired(out Vector3 desired, out Vector3 look)
+    {
+        Transform target = OnFoot && driver != null ? driver.Go.transform : Player.transform;
+        if (camMode == 2 && !OnFoot)
+        {
+            desired = target.position + Vector3.up * 60f;
+            look = target.position + target.forward * 6f;
+            return;
+        }
+        float back = OnFoot ? 6.5f : (camMode == 1 ? 7.5f : 11.5f);
+        float up = OnFoot ? 3.4f : (camMode == 1 ? 3.2f : 5f);
+        Vector3 behind = Quaternion.Euler(0, camYaw, 0) * Vector3.back;
+        desired = target.position + behind * back + Vector3.up * up;
+        desired.y = Mathf.Max(desired.y, 1.6f);
+        look = target.position + Vector3.up * 1.5f + target.forward * (OnFoot ? 1.2f : 7f);
+    }
+    // Enquadra a camera IMEDIATAMENTE atras do alvo (descer/subir do carro,
+    // trocar de modo): sem transicao longa vindo de cima/diagonal.
+    public void SnapCamera()
+    {
+        if (cam == null || Player == null) return;
+        Transform target = OnFoot && driver != null ? driver.Go.transform : Player.transform;
+        camYaw = target.eulerAngles.y;
+        Vector3 desired, look;
+        CameraDesired(out desired, out look);
+        cam.transform.position = desired;
+        if (camMode == 2 && !OnFoot)
+            cam.transform.rotation = Quaternion.LookRotation(look - desired, target.forward);
+        else
+            cam.transform.LookAt(look);
+    }
     void UpdateCamera(float dt)
     {
         if (State == GameState.Dialogue && dlgA != null && dlgB != null)
@@ -959,26 +1013,35 @@ public class Game : MonoBehaviour
             return;
         }
         Transform target = OnFoot && driver != null ? driver.Go.transform : Player.transform;
-        Vector3 desired; Vector3 look;
         if (camMode == 2 && !OnFoot)
         {
-            desired = target.position + Vector3.up * 60f;
-            look = target.position + target.forward * 6f;
-            cam.transform.position = Vector3.Lerp(cam.transform.position, desired, dt * 4f);
+            Vector3 dTop, lTop;
+            CameraDesired(out dTop, out lTop);
+            cam.transform.position = Vector3.Lerp(cam.transform.position, dTop, dt * 5f);
             cam.transform.rotation = Quaternion.Slerp(cam.transform.rotation,
-                Quaternion.LookRotation(look - cam.transform.position, target.forward), dt * 4f);
+                Quaternion.LookRotation(lTop - cam.transform.position, target.forward), dt * 5f);
+            camYaw = target.eulerAngles.y;
             return;
         }
-        float back = OnFoot ? 7f : (camMode == 1 ? 7.5f : 11.5f);
-        float up = OnFoot ? 3.6f : (camMode == 1 ? 3.2f : 5f);
-        float targetYaw = target.eulerAngles.y;
-        camYaw = Mathf.LerpAngle(camYaw, targetYaw, dt * (OnFoot ? 2.2f : 3.2f));
-        Vector3 behind = Quaternion.Euler(0, camYaw, 0) * Vector3.back;
-        desired = target.position + behind * back + Vector3.up * up;
-        desired.y = Mathf.Max(desired.y, 1.6f);
-        cam.transform.position = Vector3.Lerp(cam.transform.position, desired, dt * 6f);
-        look = target.position + Vector3.up * 1.6f + target.forward * (OnFoot ? 2f : 7f);
+        // A pe: camera atras do personagem, alinhada a ele, seguindo firme.
+        camYaw = Mathf.LerpAngle(camYaw, target.eulerAngles.y, dt * (OnFoot ? 4.5f : 3.2f));
+        Vector3 desired, look;
+        CameraDesired(out desired, out look);
+        cam.transform.position = Vector3.Lerp(cam.transform.position, desired, dt * (OnFoot ? 10f : 6f));
         cam.transform.LookAt(look);
+    }
+    // Cena montada p/ screenshot: a pe no posto, camera atras do personagem.
+    public void SetupOnFootShot()
+    {
+        var st = City.Stations[0];
+        Player.transform.position = new Vector3(st.ParkPos.x, 0.4f, st.ParkPos.z);
+        Player.transform.rotation = Quaternion.identity;
+        OnFoot = true;
+        var rig = EnsurePlayerDriver();
+        rig.Go.SetActive(true); rig.Gone = false; rig.Fallen = false;
+        rig.Go.transform.position = new Vector3(st.PumpPos.x - 1.6f, 0f, st.PumpPos.z);
+        rig.Go.transform.rotation = Quaternion.Euler(0, 90f, 0); // virado p/ bomba (leste)
+        SnapCamera();
     }
 
     // ---------------- HUD ----------------
@@ -1024,6 +1087,7 @@ public class Game : MonoBehaviour
         EnsureStyles();
         float W = Screen.width, H = Screen.height;
         if (State == GameState.Menu) { DrawMenu(W, H); return; }
+        if (State == GameState.Calibrate) { DrawCalibrate(W, H); return; }
         DrawHUD(W, H);
         if (State == GameState.Paused) DrawPause(W, H);
         else if (State == GameState.Dialogue) DrawDialogue(W, H);
@@ -1035,6 +1099,118 @@ public class Game : MonoBehaviour
             var s = new GUIStyle(big) { alignment = TextAnchor.MiddleCenter, fontSize = 64 };
             Label(new Rect(0, H * 0.28f, W, 90), txt, s, countdown > 0f ? new Color(1f, 0.4f, 0.35f) : new Color(0.4f, 1f, 0.5f));
         }
+    }
+
+    // ---------- Calibracao do controle (generico) ----------
+    static readonly string[] CalibPrompts = {
+        "Aperte e SEGURE o gatilho/botao de ACELERAR",
+        "Agora aperte e SEGURE o gatilho/botao de FREAR / RE",
+        "Aperte o botao de CONFIRMAR / INTERAGIR",
+        "Aperte o botao de CANCELAR / DESCER DO CARRO",
+        "Empurre o analogico de DIRECAO totalmente p/ ESQUERDA e segure",
+    };
+    public void BeginCalibrate()
+    {
+        State = GameState.Calibrate;
+        calibStep = 0; calibTimer = 0f; calibHoldT = 0f; calibWaitRelease = true;
+        calibBaseline = null; calibBtnBase = null; calibMsg = "";
+        cConfirm = -1; cBack = -1; cSteerAxis = -1; cSteerMul = 1f;
+    }
+    void UpdateCalibrate(float dt)
+    {
+        calibTimer += dt;
+        if (Input.GetKeyDown(KeyCode.Escape)) { State = GameState.Menu; return; }
+        float[] axes = Pad.ReadAllAxes();
+        bool[] btns = Pad.ReadAllButtons();
+        if (calibWaitRelease)
+        {
+            // Espera soltar tudo e captura a linha de base (repouso).
+            bool anyBtn = false;
+            foreach (bool b in btns) anyBtn = anyBtn || b;
+            if (!anyBtn && calibTimer > 0.35f)
+            {
+                calibBaseline = axes; calibBtnBase = btns;
+                calibWaitRelease = false; calibTimer = 0f; calibHoldT = 0f;
+            }
+            return;
+        }
+        bool buttonStep = calibStep == 2 || calibStep == 3;
+        int btn = PadCalib.DetectButton(btns, calibBtnBase);
+        int axIdx; float axSign, axMag;
+        bool axHit = PadCalib.DetectAxis(axes, calibBaseline, 0.45f, out axIdx, out axSign, out axMag);
+        bool detected = buttonStep ? btn >= 0 : (btn >= 0 || axHit);
+        if (calibStep == 4) detected = axHit; // direcao: so eixo
+        if (!detected) { calibHoldT = 0f; return; }
+        calibHoldT += dt;
+        if (calibHoldT < 0.25f) return; // segurar um instante p/ confirmar
+        // Registra o passo
+        if (calibStep == 0)
+        {
+            cGasAxis = btn < 0; cGasIdx = btn >= 0 ? btn : axIdx;
+            cGasSign = axSign; cGasRest = btn >= 0 ? 0f : calibBaseline[axIdx];
+            calibMsg = "Acelerar = " + (cGasAxis ? "eixo " + (cGasIdx + 1) : "botao " + cGasIdx);
+        }
+        else if (calibStep == 1)
+        {
+            cBrakeAxis = btn < 0; cBrakeIdx = btn >= 0 ? btn : axIdx;
+            cBrakeSign = axSign; cBrakeRest = btn >= 0 ? 0f : calibBaseline[axIdx];
+            calibMsg = "Frear = " + (cBrakeAxis ? "eixo " + (cBrakeIdx + 1) : "botao " + cBrakeIdx);
+        }
+        else if (calibStep == 2) { cConfirm = btn; calibMsg = "Confirmar = botao " + btn; }
+        else if (calibStep == 3) { cBack = btn; calibMsg = "Cancelar/descer = botao " + btn; }
+        else if (calibStep == 4)
+        {
+            cSteerAxis = axIdx;
+            cSteerMul = -axSign; // empurrar p/ esquerda tem que virar p/ esquerda (-1)
+            calibMsg = "Direcao = eixo " + (axIdx + 1);
+        }
+        Fx(chimeClip);
+        calibStep++;
+        calibWaitRelease = true; calibTimer = 0f; calibHoldT = 0f;
+        if (calibStep >= CalibPrompts.Length)
+        {
+            Pad.SaveCalibration(cGasAxis, cGasIdx, cGasSign, cGasRest,
+                cBrakeAxis, cBrakeIdx, cBrakeSign, cBrakeRest,
+                cConfirm, cBack, cSteerAxis, cSteerMul);
+            State = GameState.Menu;
+            AddFeed("Controle calibrado e salvo!", new Color(0.45f, 1f, 0.55f));
+        }
+    }
+    void DrawCalibrate(float W, float H)
+    {
+        Panel(new Rect(0, 0, W, H), new Color(0.05f, 0.1f, 0.2f, 0.82f));
+        var center = new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter };
+        Label(new Rect(0, H * 0.10f, W, 70), "CALIBRAR CONTROLE",
+            new GUIStyle(title) { fontSize = 48 }, Color.white);
+        Label(new Rect(0, H * 0.10f + 72, W, 34),
+            Pad.Connected ? "Controle detectado: " + Pad.ControllerName
+                          : "Nenhum controle detectado - conecte o controle e tente de novo",
+            center, new Color(0.55f, 0.95f, 0.65f));
+        float bw = 760f, bx = (W - bw) / 2f, by = H * 0.32f;
+        Panel(new Rect(bx - 24, by - 18, bw + 48, 300), new Color(0.08f, 0.12f, 0.2f, 0.92f));
+        Label(new Rect(bx, by, bw, 34),
+            "Passo " + Mathf.Min(calibStep + 1, CalibPrompts.Length) + " de " + CalibPrompts.Length +
+            "   -   mapeamento atual: " + Pad.CalibrationSummary, center, Color.white);
+        string prompt = calibStep < CalibPrompts.Length ? CalibPrompts[calibStep] : "Pronto!";
+        Label(new Rect(bx, by + 64, bw, 90), prompt,
+            new GUIStyle(big) { alignment = TextAnchor.MiddleCenter, fontSize = 34 },
+            new Color(1f, 0.88f, 0.4f));
+        Label(new Rect(bx, by + 164, bw, 34),
+            calibWaitRelease ? "Solte todos os botoes/gatilhos..." :
+            calibHoldT > 0f ? "Detectado! Segure..." : "Aguardando o controle...",
+            center, new Color(0.85f, 0.9f, 1f));
+        if (calibMsg != "")
+            Label(new Rect(bx, by + 206, bw, 34), "Ultimo: " + calibMsg, center, new Color(0.45f, 1f, 0.55f));
+        Label(new Rect(bx, by + 246, bw, 34),
+            "O teclado continua funcionando sempre. Esc cancela a calibracao.",
+            center, new Color(0.8f, 0.85f, 0.95f));
+        if (GUI.Button(new Rect(W / 2f - 360, by + 330, 340, 56), "VOLTAR AO PADRAO", btn))
+        {
+            Pad.ClearCalibration();
+            calibMsg = "Mapeamento padrao restaurado";
+        }
+        if (GUI.Button(new Rect(W / 2f + 20, by + 330, 340, 56), "CANCELAR (Esc)", btn))
+            State = GameState.Menu;
     }
 
     void DrawMenu(float W, float H)
@@ -1053,7 +1229,8 @@ public class Game : MonoBehaviour
             "TECLADO: W/S acelera/freia - A/D vira - Espaco freio de mao - H buzina\n" +
             "C camera - F desce/sobe - E interage - G GPS p/ posto - Esc pausa\n" +
             "A pe: WASD anda (Shift corre), J/clique soco (perde pontos!)\n\n" +
-            "CONTROLE (Xbox / PlayStation): analogico esquerdo vira/anda\n" +
+            "CONTROLE (Xbox / PlayStation / generico): analogico esquerdo vira/anda\n" +
+            "Controle generico ou pedal invertido? Botao CALIBRAR CONTROLE (K) resolve.\n" +
             "RT/R2 acelera - LT/L2 freia/re - X/Quadrado freio de mao e soco\n" +
             "A/X interage/confirma - B/Circulo desce/sobe do carro - Y/Triangulo camera\n" +
             "LB/L1 GPS p/ posto - RB/R1 buzina - Start/Options pausa e comeca\n" +
@@ -1063,10 +1240,11 @@ public class Game : MonoBehaviour
             "furar o vermelho da SUA pista (-80), acidente (-70), atropelar (-200).\n" +
             "Gasolina dura ~metade do circuito: pare num POSTO, desca, va a bomba.";
         Label(new Rect(bx, by, bw, 442), how, small, Color.white);
-        if (GUI.Button(new Rect(W / 2f - 190, by + 464, 380, 58), "COMECAR A CORRIDA", btn)) StartRace();
+        if (GUI.Button(new Rect(W / 2f - 360, by + 464, 340, 58), "COMECAR A CORRIDA", btn)) StartRace();
+        if (GUI.Button(new Rect(W / 2f + 20, by + 464, 340, 58), "CALIBRAR CONTROLE (K)", btn)) BeginCalibrate();
         string padLine = Pad.Connected
-            ? "Controle detectado: " + Pad.ControllerName + " (layout " + Pad.LayoutLabel + ")"
-            : "Nenhum controle detectado (conecte um Xbox/PlayStation p/ jogar nele)";
+            ? "Controle detectado: " + Pad.ControllerName + " - " + Pad.CalibrationSummary
+            : "Nenhum controle detectado (conecte um controle ou jogue no teclado)";
         Label(new Rect(0, by + 530, W, 28), padLine, sub, new Color(0.55f, 0.95f, 0.65f));
         Label(new Rect(0, by + 558, W, 28), "Eventos de hoje: " + string.Join("  |  ", City.EventNames.ToArray()), sub, new Color(0.85f, 0.9f, 1f));
     }
@@ -1121,6 +1299,13 @@ public class Game : MonoBehaviour
             Label(new Rect(W / 2f - 72, 154, 190, 28),
                 "Sinal " + ln[nextLightState] + " (" + Mathf.RoundToInt(nextLightDist) + " m)", mid, lc[nextLightState]);
         }
+        // Bussola: rumo atual do carro/personagem
+        float headingYaw = (OnFoot && driver != null ? driver.Go.transform : Player.transform).eulerAngles.y;
+        Panel(new Rect(W / 2f + 132, 10, 118, 64), new Color(0, 0, 0, 0.45f));
+        Label(new Rect(W / 2f + 132, 14, 118, 30), "RUMO " + CompassLabel(headingYaw),
+            new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter }, new Color(0.55f, 0.95f, 0.65f));
+        Label(new Rect(W / 2f + 132, 44, 118, 24), Mathf.RoundToInt(((headingYaw % 360f) + 360f) % 360f) + " graus (N=0)",
+            new GUIStyle(small) { alignment = TextAnchor.MiddleCenter }, Color.white);
         // Velocimetro + limite + gasolina
         int limit = City.SpeedLimitAt(Player.transform.position);
         Panel(new Rect(W - 300, H - 168, 286, 154), new Color(0, 0, 0, 0.5f));
@@ -1136,7 +1321,7 @@ public class Game : MonoBehaviour
         Panel(new Rect(W - 286, H - 58, 258, 20), new Color(0.25f, 0.25f, 0.28f, 0.9f));
         Panel(new Rect(W - 286, H - 58, 258 * Player.Fuel / 100f, 20),
             Player.Fuel < 28f ? new Color(0.95f, 0.3f, 0.2f) : new Color(0.35f, 0.85f, 0.4f));
-        DrawMinimap(14, H - 216, 202);
+        DrawMinimap(14, H - 252, 238);
         if (flashT > 0f)
             Label(new Rect(0, H * 0.2f, W, 60), flash, new GUIStyle(big) { alignment = TextAnchor.MiddleCenter, fontSize = 44 }, flashC);
         if (PedPrompt && State == GameState.Racing && (Time.time * 2f) % 1f < 0.7f)
@@ -1169,34 +1354,77 @@ public class Game : MonoBehaviour
 
     void DrawMinimap(float x, float y, float size)
     {
-        Panel(new Rect(x, y, size, size), new Color(0.16f, 0.3f, 0.18f, 0.85f));
+        // Moldura + fundo legivel (norte sempre p/ cima)
+        Panel(new Rect(x - 3, y - 3, size + 6, size + 6), new Color(0.9f, 0.92f, 0.95f, 0.9f));
+        Panel(new Rect(x, y, size, size), new Color(0.13f, 0.26f, 0.16f, 0.92f));
         System.Func<Vector3, Vector2> map = v => new Vector2(
             x + (v.x + 336f) / 672f * size, y + size - (v.z + 336f) / 672f * size);
         foreach (float c in City.Coords)
         {
             Vector2 a = map(new Vector3(c, 0, -336f)), b = map(new Vector3(c, 0, 336f));
-            Panel(new Rect(a.x - 1.5f, b.y, 3, a.y - b.y), new Color(0.45f, 0.45f, 0.48f));
+            Panel(new Rect(a.x - 1.5f, b.y, 3, a.y - b.y), new Color(0.5f, 0.5f, 0.54f));
             Vector2 d = map(new Vector3(-336f, 0, c)), e = map(new Vector3(336f, 0, c));
-            Panel(new Rect(d.x, d.y - 1.5f, e.x - d.x, 3), new Color(0.45f, 0.45f, 0.48f));
+            Panel(new Rect(d.x, d.y - 1.5f, e.x - d.x, 3), new Color(0.5f, 0.5f, 0.54f));
+        }
+        // ROTA do GPS desenhada no mapa (azul corrida / laranja posto)
+        if (gpsRoute != null && gpsRoute.Count > 0)
+        {
+            Color routeC = gpsToStation ? new Color(1f, 0.62f, 0.15f) : new Color(0.25f, 0.9f, 1f);
+            Vector2 prev = map(Player.transform.position);
+            foreach (var wp in gpsRoute)
+            {
+                Vector2 cur = map(wp);
+                float segLen = Vector2.Distance(prev, cur);
+                int steps = Mathf.Max(1, Mathf.CeilToInt(segLen / 4f));
+                for (int i = 0; i <= steps; i++)
+                {
+                    Vector2 pt = Vector2.Lerp(prev, cur, i / (float)steps);
+                    Panel(new Rect(pt.x - 2.5f, pt.y - 2.5f, 5, 5), routeC);
+                }
+                prev = cur;
+            }
+            Panel(new Rect(prev.x - 5, prev.y - 5, 10, 10), routeC); // destino da rota
         }
         foreach (var st in City.Stations)
         { Vector2 p = map(st.ParkPos); Panel(new Rect(p.x - 5, p.y - 5, 10, 10), new Color(1f, 0.55f, 0.15f)); }
+        var cpStyle = new GUIStyle(small) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
         for (int i = 0; i < City.Checkpoints.Length; i++)
         {
             Vector2 p = map(City.Checkpoints[i]);
             Color c = i < Player.CheckpointIndex ? new Color(0.5f, 0.5f, 0.52f)
                 : i == Player.CheckpointIndex ? new Color(0.3f, 1f, 0.45f) : new Color(0.35f, 0.65f, 1f);
-            Panel(new Rect(p.x - 4, p.y - 4, 8, 8), c);
+            Panel(new Rect(p.x - 7, p.y - 7, 14, 14), c);
+            Label(new Rect(p.x - 10, p.y - 9, 20, 18), (i + 1).ToString(), cpStyle, Color.black);
         }
         Vector2 f = map(City.FinishPos);
-        Panel(new Rect(f.x - 6, f.y - 6, 12, 12), Color.white);
-        Panel(new Rect(f.x - 3, f.y - 3, 6, 6), Color.black);
+        Panel(new Rect(f.x - 7, f.y - 7, 14, 14), Color.white);
+        Panel(new Rect(f.x - 3.5f, f.y - 3.5f, 7, 7), Color.black);
         Color[] botC = { new Color(0.92f,0.3f,0.35f), new Color(0.98f,0.75f,0.15f), new Color(0.7f,0.5f,1f) };
         for (int i = 0; i < Bots.Count; i++)
         { Vector2 p = map(Bots[i].transform.position); Panel(new Rect(p.x - 4, p.y - 4, 8, 8), botC[i % 3]); }
+        // Jogador: seta girando conforme o rumo (norte p/ cima)
         Vector2 pp = map(Player.transform.position);
-        Panel(new Rect(pp.x - 5, pp.y - 5, 10, 10), new Color(0.3f, 0.75f, 1f));
-        Label(new Rect(x + 6, y + 2, size, 22), "MAPA (laranja=posto verde=CP)", small, Color.white);
+        float heading = Player.transform.eulerAngles.y;
+        GUIUtility.RotateAroundPivot(heading, pp);
+        var oldCol = GUI.color; GUI.color = new Color(0.35f, 0.8f, 1f);
+        GUI.DrawTexture(new Rect(pp.x - 10, pp.y - 10, 20, 20), arrowTex);
+        GUI.color = oldCol;
+        GUIUtility.RotateAroundPivot(-heading, pp);
+        // Rosa dos ventos / orientacao geografica nas bordas
+        var card = new GUIStyle(mid) { fontSize = 17, alignment = TextAnchor.MiddleCenter };
+        Label(new Rect(x + size / 2f - 14, y + 1, 28, 22), "N", card, new Color(1f, 0.45f, 0.4f));
+        Label(new Rect(x + size / 2f - 14, y + size - 23, 28, 22), "S", card, Color.white);
+        Label(new Rect(x + size - 26, y + size / 2f - 11, 24, 22), "L", card, Color.white);
+        Label(new Rect(x + 2, y + size / 2f - 11, 24, 22), "O", card, Color.white);
+        Label(new Rect(x + 6, y + 2, size - 12, 20),
+            gpsToStation ? "MAPA - rota p/ POSTO (laranja)" : "MAPA - rota azul, CP verde numerado",
+            new GUIStyle(small) { fontSize = 13, fontStyle = FontStyle.Bold }, Color.white);
+        // Distritos nos cantos (orientacao)
+        var dist = new GUIStyle(small) { fontSize = 12, fontStyle = FontStyle.Bold };
+        Label(new Rect(x + 18, y + 20, 40, 18), "NO", dist, new Color(0.85f, 0.9f, 0.8f));
+        Label(new Rect(x + size - 52, y + 20, 40, 18), "NE", dist, new Color(0.85f, 0.9f, 0.8f));
+        Label(new Rect(x + 18, y + size - 38, 40, 18), "SO", dist, new Color(0.85f, 0.9f, 0.8f));
+        Label(new Rect(x + size - 52, y + size - 38, 40, 18), "SE", dist, new Color(0.85f, 0.9f, 0.8f));
     }
 
     void DrawPause(float W, float H)
@@ -1231,12 +1459,12 @@ public class Game : MonoBehaviour
     {
         float bw = 620f, bx = (W - bw) / 2f, by = H * 0.55f;
         Panel(new Rect(bx - 20, by - 16, bw + 40, 190), new Color(0.06f, 0.1f, 0.08f, 0.92f));
-        Label(new Rect(bx, by, bw, 40), "ABASTECENDO... aperte [E / A-X] com o marcador na zona VERDE!", mid, Color.white);
+        Label(new Rect(bx, by, bw, 40), "ABASTECENDO... [E / A-X] para na zona VERDE - [B/Circulo ou Esc] cancela", mid, Color.white);
         Panel(new Rect(bx, by + 60, bw, 34), new Color(0.85f, 0.25f, 0.2f));
         Panel(new Rect(bx + bw * 0.28f, by + 60, bw * 0.44f, 34), new Color(0.95f, 0.8f, 0.25f));
         Panel(new Rect(bx + bw * 0.41f, by + 60, bw * 0.18f, 34), new Color(0.3f, 0.85f, 0.4f));
         Panel(new Rect(bx + bw * fuelMarker - 4, by + 52, 8, 50), Color.white);
-        Label(new Rect(bx, by + 108, bw, 30), "Verde = tanque cheio - Amarelo = 70% - Vermelho = 40%   (Esc cancela)", small, Color.white);
+        Label(new Rect(bx, by + 108, bw, 30), "Verde = tanque cheio - Amarelo = 70% - Vermelho = 40%   ([B] ou Esc cancela)", small, Color.white);
     }
     void DrawFinished(float W, float H)
     {
@@ -1270,6 +1498,13 @@ public class Game : MonoBehaviour
         PlayerPrefs.Save();
         Time.timeScale = 1f;
         SceneManager.LoadScene(0);
+    }
+    // Direcao geografica do rumo (yaw 0 = norte/+Z, 90 = leste/+X).
+    public static string CompassLabel(float yawDeg)
+    {
+        string[] dirs = { "N", "NE", "L", "SE", "S", "SO", "O", "NO" };
+        float y = ((yawDeg % 360f) + 360f) % 360f;
+        return dirs[Mathf.RoundToInt(y / 45f) % 8];
     }
     static string FormatTime(float t)
     {
@@ -1340,16 +1575,29 @@ public class Game : MonoBehaviour
             Player.transform.rotation = Quaternion.identity;
             Player.Speed = 0f; Player.Fuel = 18f;
             float fuelBefore = Player.Fuel;
+            SetCamModeForTest(2); // modo de cima: descer nao pode deixar camera bugada
             ExitCar();
             TestAssert(OnFoot, "jogador desceu do carro (F)");
+            Vector3 camToDriver = driver.Go.transform.position - GameCamera.transform.position;
+            TestAssert(GameCamera.transform.position.y < 9f &&
+                       Vector3.Dot(GameCamera.transform.forward, driver.Go.transform.forward) > 0.55f,
+                "camera a pe atras do personagem (altura " +
+                GameCamera.transform.position.y.ToString("0.0") + "m, alinhada)");
             driver.Go.transform.position = new Vector3(st.PumpPos.x - 1.2f, 0f, st.PumpPos.z);
             bool opened = TryPumpInteract();
             TestAssert(opened && State == GameState.FuelGame, "jogador abriu quick event na bomba (E)");
+            CancelFuelGame(); // B/Esc: sai do puzzle sem travar e sem abastecer
+            TestAssert(State == GameState.Racing && Player.Fuel == fuelBefore,
+                "puzzle de abastecimento cancelavel (B/Esc) sem travar");
+            TestAssert(TryPumpInteract() && State == GameState.FuelGame, "reabriu o quick event");
             SetFuelMarkerForTest(0.5f);
             ResolveFuelMarker();
             TestAssert(Player.Fuel >= 99f, "jogador abasteceu " + fuelBefore.ToString("0") + " -> " + Player.Fuel.ToString("0"));
             driver.Go.transform.position = Player.transform.position + Vector3.right * 1.8f;
             TestAssert(EnterCar() && !OnFoot, "jogador voltou p/ o carro (F)");
+            TestAssert(GameCamera.transform.position.y > 40f,
+                "camera restaurou o modo de cima ao voltar p/ o carro");
+            SetCamModeForTest(0);
             // Bots: tanque baixo perto de postos diferentes, ciclo completo real
             for (int i = 0; i < Bots.Count; i++)
             {
@@ -1470,10 +1718,10 @@ public class Game : MonoBehaviour
             "controle: curva de direcao suave no meio (" + PadMath.SteerCurve(0.5f).ToString("0.00") + ")");
         TestAssert(Mathf.Abs(PadMath.SteerCurve(-1f) + 1f) < 0.001f, "controle: direcao total p/ esquerda");
         float th, br;
-        PadMath.TriggersXbox(-1f, out th, out br);
-        TestAssert(th > 0.99f && br < 0.01f, "controle Xbox: RT total acelera");
         PadMath.TriggersXbox(1f, out th, out br);
-        TestAssert(br > 0.99f && th < 0.01f, "controle Xbox: LT total freia");
+        TestAssert(th > 0.99f && br < 0.01f, "controle: RT total (eixo combinado +1) acelera");
+        PadMath.TriggersXbox(-1f, out th, out br);
+        TestAssert(br > 0.99f && th < 0.01f, "controle: LT total (eixo combinado -1) freia");
         PadMath.TriggersXbox(0f, out th, out br);
         TestAssert(th < 0.01f && br < 0.01f, "controle Xbox: gatilhos soltos = parado");
         PadMath.TriggersPS(-1f, 1f, out th, out br);
@@ -1489,6 +1737,34 @@ public class Game : MonoBehaviour
         TestAssert(PadMath.IsPlayStationName("DualSense Wireless Controller") &&
                    !PadMath.IsPlayStationName("Xbox One Controller"),
             "controle: deteccao de layout pelo nome");
+        // Calibracao: deteccao com valores simulados (controle generico)
+        float[] baseAxes = { 0f, 0f, 0f, -1f, -1f, 0f, 0f, 0f, 0f, 0f };
+        float[] gasAxes = { 0f, 0f, 0.9f, -1f, -1f, 0f, 0f, 0f, 0f, 0f }; // gatilho no eixo 3
+        int ai; float aSign, aMag;
+        TestAssert(PadCalib.DetectAxis(gasAxes, baseAxes, 0.45f, out ai, out aSign, out aMag) &&
+                   ai == 2 && aSign > 0, "calibracao: detecta gatilho de acelerar no eixo 3 (+)");
+        float[] brakeAxes = { 0f, 0f, 0f, 0.85f, -1f, 0f, 0f, 0f, 0f, 0f }; // eixo 4 saindo do -1
+        TestAssert(PadCalib.DetectAxis(brakeAxes, baseAxes, 0.45f, out ai, out aSign, out aMag) &&
+                   ai == 3 && aSign > 0, "calibracao: detecta freio no eixo 4 (repouso -1)");
+        float[] idleAxes = { 0.05f, -0.04f, 0.02f, -1f, -1f, 0f, 0f, 0f, 0f, 0f };
+        TestAssert(!PadCalib.DetectAxis(idleAxes, baseAxes, 0.45f, out ai, out aSign, out aMag),
+            "calibracao: ruido em repouso nao detecta nada");
+        bool[] btnBase = new bool[20]; bool[] btnNow = new bool[20]; btnNow[7] = true;
+        TestAssert(PadCalib.DetectButton(btnNow, btnBase) == 7,
+            "calibracao: detecta botao 7 apertado");
+        TestAssert(PadCalib.DetectButton(btnBase, btnBase) == -1,
+            "calibracao: nenhum botao = sem deteccao");
+        TestAssert(PadCalib.BindingValue(true, 1f, -1f, 1f, false) > 0.99f &&
+                   PadCalib.BindingValue(true, -1f, -1f, 1f, false) < 0.01f,
+            "calibracao: gatilho calibrado normaliza 0..1");
+        TestAssert(PadCalib.BindingValue(false, 0f, 0f, 1f, true) == 1f &&
+                   PadCalib.BindingValue(false, 0f, 0f, 1f, false) == 0f,
+            "calibracao: botao calibrado como pedal");
+        // Bussola geografica
+        TestAssert(CompassLabel(0f) == "N" && CompassLabel(90f) == "L" &&
+                   CompassLabel(180f) == "S" && CompassLabel(270f) == "O" &&
+                   CompassLabel(45f) == "NE" && CompassLabel(315f) == "NO",
+            "bussola: N/L/S/O/NE/NO corretos");
     }
     // Checkpoints atravessaveis + obstaculos estrategicos na rota.
     void RunCheckpointObstacleTests()

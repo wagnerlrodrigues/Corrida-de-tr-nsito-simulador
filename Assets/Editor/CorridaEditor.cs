@@ -117,6 +117,10 @@ public static class CorridaEditor
         {
             game.SetupAmbulanceShot();
         }
+        else if (shotMode == "onfoot")
+        {
+            game.SetupOnFootShot();
+        }
         else if (shotMode == "checkpoint")
         {
             game.SetupCheckpointShot();

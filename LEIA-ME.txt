@@ -39,9 +39,22 @@ Start (Options): pausa / comecar corrida
 Acidente: A/X pedir desculpas - X/Quadrado culpar o outro -
           Y/Triangulo chamar a policia
 Reserva: analogico direito p/ cima acelera, p/ baixo freia.
-O menu mostra "Controle detectado: <nome>". A posicao dos
-botoes pode variar por modelo/driver - se algum sair trocado
-no seu controle, avise que ajustamos o mapeamento!
+O menu mostra "Controle detectado: <nome>".
+
+CONTROLE GENERICO / PEDAL INVERTIDO?
+No menu, botao CALIBRAR CONTROLE (tecla K): o jogo pede p/
+segurar ACELERAR, depois FREAR/RE, CONFIRMAR, CANCELAR/
+DESCER e empurrar a DIRECAO p/ esquerda. Ele detecta qual
+botao/eixo voce usou, salva e usa esse mapeamento sempre
+(tem botao VOLTAR AO PADRAO na mesma tela). Funciona em
+qualquer controle, sem adivinhar eixo!
+No puzzle de abastecimento: A/X confirma o marcador,
+B/Circulo ou Esc cancela e sai sem travar.
+
+MAPA E BUSSOLA: o minimapa desenha a ROTA do GPS (azul, ou
+laranja p/ posto), sua seta gira com o rumo, checkpoints
+numerados e rosa dos ventos (N p/ cima). O HUD mostra seu
+rumo geografico (N, NE, L, SE, S, SO, O, NO).
 
 REGRAS (comeca com 1000 pontos)
 -------------------------------
