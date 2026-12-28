@@ -2,7 +2,7 @@
 
 Jogo de corrida em que **não vence quem chega primeiro — vence quem chega com mais pontos respeitando as leis de trânsito**. Você corre contra 3 bots (Marina, Carlos e Beatriz) num circuito pela cidade 3D cartoon gerada 100% por código (sem assets externos), do sinal de largada, passando por **8 checkpoints**, até o arco de chegada. Você pode escolher qualquer caminho entre os checkpoints — o GPS recalcula a rota.
 
-> **V3:** cidade maior (**8×8 cruzamentos**, ruas a cada 84 m), circuito desencontrado de **8 checkpoints pequenos e atravessáveis** (postes finos nas calçadas, **zero colisor**), **obstáculos estratégicos sobre a rota ótima de cada trecho** — rua interditada, manifestação, bueiro explodindo, acidente de NPCs e **obra com chicane de cones** que obriga a reduzir e slalomar no meio das retas —, **ambulância que vem pelas ruas** (spawn na rua, rota pelo grafo, socorrista desce e recolhe o pedestre, watchdogs em todas as fases: nunca trava o jogador) e **suporte completo a controle Xbox/PlayStation/genérico com tela de calibração**, minimapa com rota do GPS desenhada + bússola geográfica. Rota com desvios de ~4,8–5,3 km (mínimo teórico flat-out ~4 min). **Multiplayer real ainda não existe** — é o próximo passo planejado.
+> **V4:** cidade ainda maior (**10×10 cruzamentos**, ruas a cada 76 m) com **6 distritos** de identidade própria (Centro de torres de vidro, Comercial de lojas/toldos/letreiros, Residencial de casinhas/cercas, Industrial de galpões/chaminés/contêineres, Parque com lago e verde denso, Universitário com campus/quadra), **semáforos flutuantes gigantes** (~4 m, tamanho de um carro, sobre a faixa, sem colisão, balançando/pulsando como ícone de mapa), **zonas de trânsito intenso** (Centro e Av. Comercial, manchas laranja no minimapa conforme a densidade real de NPCs), **multidão de pedestres nas calçadas dos bloqueios** (cortar pela calçada é arriscado e multa), circuito pelos distritos com **bônus de novidade no GPS** (rota quase sem repetir ruas: ~3% de repetição nos testes) e **pontuação rebalanceada** (recompensa bem maior, multas mais leves, extrato ganhos × multas no fim). Rota com desvios de ~4,8–5,2 km (mínimo teórico flat-out ~4 min; ruas comuns a 50 km/h e avenidas a 60 para a corrida típica ficar em ~7–9 min). **Multiplayer real ainda não existe** — é o próximo passo planejado.
 
 ## Como abrir / jogar
 
@@ -50,33 +50,40 @@ O layout é detectado pelo nome do controle (o menu mostra **"Controle detectado
 
 ## O circuito
 
-Cidade em grade **8×8 cruzamentos** (ruas a cada 84 m, ~588 m de lado). A largada é na avenida oeste e o circuito é **desencontrado** (CP1 noroeste → CP2 leste-norte → CP3 volta p/ oeste → CP4 → CP5 → CP6 → CP7 → CP8 sul → chegada no sudeste), forçando curvas o tempo todo em vez de retas longas. Os arcos de checkpoint são **pequenos, com postes finos nas calçadas e nenhum colisor** — atravessar nunca bate em nada; o feixe de luz fino indica verde = próximo, azul = futuro, cinza = já passou. A chegada só vale depois dos 8 checkpoints. O HUD mostra checkpoint atual, distância do GPS, ranking, o estado do **próximo semáforo da sua aproximação**, **bússola com o rumo** (N/NE/L/SE/S/SO/O/NO + graus) e **minimapa com a rota do GPS desenhada** (azul, ou laranja p/ posto), seta do jogador girando conforme o rumo, checkpoints numerados, postos, bots, chegada e **rosa dos ventos** (N sempre p/ cima, distritos NO/NE/SO/SE nos cantos).
+Cidade em grade **10×10 cruzamentos** (ruas a cada 76 m, ~684 m de lado) dividida em **6 distritos** (nomes no minimapa e aviso no feed ao entrar). A largada é na avenida oeste e o circuito passeia pelos distritos (CP1 Universitário → CP2 Centro → CP3 Parque → CP4 Av. Comercial → CP5 Industrial → CP6 Comercial → CP7 Centro → CP8 Residencial → chegada no sudeste). O GPS usa **bônus de novidade**: rua já usada custa mais no cálculo, então a rota sugerida (e o recálculo quando você desvia) prefere ruas ainda não percorridas — repetição medida de ~3% da rota — e também prefere fugir do congestionamento. Os arcos de checkpoint são **pequenos, com postes finos nas calçadas e nenhum colisor** — atravessar nunca bate em nada; o feixe de luz fino indica verde = próximo, azul = futuro, cinza = já passou. A chegada só vale depois dos 8 checkpoints. O HUD mostra checkpoint atual, distância do GPS, ranking, o estado do **próximo semáforo da sua aproximação**, **bússola com o rumo** (N/NE/L/SE/S/SO/O/NO + graus) e **minimapa com a rota do GPS desenhada** (azul, ou laranja p/ posto), seta do jogador girando conforme o rumo, checkpoints numerados, postos, bots, chegada e **rosa dos ventos** (N sempre p/ cima, distritos NO/NE/SO/SE nos cantos).
 
-**Obstáculos estratégicos:** cada trecho do circuito tem um evento posicionado **sobre a aresta central da rota ótima** daquele trecho (com sorteio entre as arestas centrais a cada corrida): 5 bloqueantes (rua interditada, manifestação, bueiro explodindo, acidente de NPCs) que forçam desvio — GPS e bots recalculam — e 4 **chicanes de obra** (cones alternando o lado bloqueado, vão de ~6 m) que obrigam a reduzir e slalomar no meio da reta. Nenhum evento nasce sobre checkpoint/posto/largada nem fecha o único caminho (o desvio é conferido na geração). Nos testes, os bloqueios somaram **+420 a +924 m** de desvio sobre a rota sem eventos (4.410 m).
+**Obstáculos estratégicos:** cada trecho do circuito tem um evento posicionado **sobre a aresta central da rota** daquele trecho (com sorteio entre as arestas centrais a cada corrida): bloqueantes (rua interditada, manifestação, bueiro explodindo, acidente de NPCs) que forçam desvio — GPS e bots recalculam — e **chicanes de obra** (cones alternando o lado bloqueado, vão de ~6 m) que obrigam a reduzir e slalomar no meio da reta. Nenhum evento nasce sobre checkpoint/posto/largada nem fecha o único caminho (o desvio é conferido na geração). Em cada bloqueio há uma **multidão de ~11 pedestres** nas calçadas ao redor e nas esquinas do desvio (manifestação com cartazes): eles fogem de carro rápido, reclamam gesticulando se você passar colado e atropelar um deles chama a ambulância — somado à **multa por dirigir na calçada** acima de velocidade baixa, o atalho pela calçada deixou de ser grátis.
 
-## Regras e pontuação (começa com 1000 pontos)
+**Trânsito intenso:** o Centro e a Av. Comercial têm muito mais carros NPC, andando devagar e formando filas nos semáforos (com anti-travamento para nunca dar deadlock permanente). No minimapa essas zonas aparecem como **manchas laranja/vermelhas** cuja intensidade acompanha a densidade real dos NPCs, com legenda; o feed avisa ao entrar e o GPS prefere rotas fora do congestionamento.
+
+## Regras e pontuação (começa com 1000 pontos) — V4: recompensa maior
 
 | Ação | Pontos |
 |---|---|
-| Passar em checkpoint | +25 |
-| Parar no sinal vermelho (antes da linha) | +30 |
-| Dar passagem ao pedestre na faixa | +50 |
-| Chegar ao fim | +200 + bônus de tempo (até +180) |
-| Pedir desculpas no acidente | +25 |
-| Excesso de velocidade (acima do limite + 20% por ~1s) | −60 |
-| Furar o sinal vermelho **da sua aproximação** | −80 |
-| Não dar passagem ao pedestre | −60 |
-| Acidente com outro carro | −70 (+ quick event de discussão com balões) |
-| Culpar o outro motorista | −60 |
-| Chamar a polícia | −30 |
-| Estacionar em lugar proibido (>3s) | −50 |
-| Bater em pedestre a pé | −40 |
-| Atropelar pedestre | −200 (+ ambulância, você espera o atendimento) |
-| Queimar a largada | −100 |
+| Passar em checkpoint | +100 |
+| Parar no sinal vermelho (antes da linha) | +60 |
+| Dar passagem ao pedestre na faixa | +100 |
+| Abastecer no posto | +50 |
+| Direção exemplar (600 m sem infração) | +75 |
+| Chegar ao fim | +500 + bônus de tempo (até +300) |
+| Pedir desculpas no acidente | +75 |
+| Excesso de velocidade (acima do limite + 20% por ~1s) | −35 |
+| Furar o sinal vermelho **da sua aproximação** | −50 |
+| Dirigir na calçada acima de velocidade baixa | −30 |
+| Não dar passagem ao pedestre | −40 |
+| Acidente com outro carro | −50 (+ quick event de discussão com balões) |
+| Culpar o outro motorista | −40 |
+| Chamar a polícia | −20 |
+| Estacionar em lugar proibido (>3s) | −30 |
+| Bater em pedestre a pé | −30 |
+| Atropelar pedestre | −300 (+ ambulância, você espera o atendimento) |
+| Queimar a largada | −50 |
 
-- **Semáforos:** 4 postes por cruzamento, um para cada aproximação, do lado direito de quem chega e antes da faixa. A multa só acontece ao **cruzar a linha de parada entrando** no cruzamento com o seu sinal vermelho — virar dentro do cruzamento, sair dele, dar ré ou o sinal fechar com você já dentro **não** multa.
-- **Limites:** avenidas z=-210/-42/126 e x=-294/42 são 60 km/h, demais ruas 40 km/h. A multa só vem acima do limite + 20% sustentado.
-- **Gasolina (todos os corredores):** jogador e bots consomem na mesma regra (tanque cheio ≈ 2.941 m, ~55% da rota com desvios). Há **6 postos** ao longo do circuito (laranja no minimapa). Você: estacione na vaga amarela, desça (F), vá até a bomba, aperte E e pare o marcador na zona verde. Os bots fazem o mesmo de verdade: desviam para o posto, estacionam, o motorista desce, anda até a bomba, abastece, volta ao carro e retoma o circuito (o feed avisa). Carros de tráfego NPC não são corredores e não abastecem.
+Os bots pontuam pela **mesma tabela**. A tela final mostra o **extrato** de cada um (ganhos × multas) para entender o número.
+
+- **Semáforos flutuantes:** um ícone gigante (~4 m, tamanho de um carro) flutuando sobre a faixa de cada aproximação, virado para quem se aproxima, **sem colisão**, balançando e pulsando de leve como ícone de mapa — dá para ver de longe. Só os próximos do jogador renderizam (culling). A multa só acontece ao **cruzar a linha de parada entrando** no cruzamento com o seu sinal vermelho — virar dentro do cruzamento, sair dele, dar ré ou o sinal fechar com você já dentro **não** multa.
+- **Limites:** avenidas z=-190/-38/114 e x=-342/38 são 60 km/h, demais ruas 50 km/h. A multa só vem acima do limite + 20% sustentado.
+- **Gasolina (todos os corredores):** jogador e bots consomem na mesma regra (tanque cheio ≈ 2.941 m, ~55% da rota com desvios). Há **7 postos** espalhados pelos distritos (laranja no minimapa). Você: estacione na vaga amarela, desça (F), vá até a bomba, aperte E e pare o marcador na zona verde. Os bots fazem o mesmo de verdade: desviam para o posto, estacionam, o motorista desce, anda até a bomba, abastece, volta ao carro e retoma o circuito (o feed avisa). Carros de tráfego NPC não são corredores e não abastecem.
 - **Acidente:** os dois motoristas descem, ficam frente a frente gesticulando com **balões de discussão** sobre as cabeças enquanto você escolhe (1/2/3, cronometrado); o desfecho muda os balões e depois cada um volta para o seu carro.
 - **Atropelamento/ambulância:** a ambulância nasce **numa rua de verdade**, vem **pela rota das ruas** com sirene e luzes piscando, para ao lado, o **socorrista desce, recolhe o pedestre** e ela vai embora pelas ruas. Watchdogs em todas as fases (teto total ~28 s): o jogador **nunca** fica travado esperando.
 - **Eventos/obstáculos:** 9 por partida, um por trecho do circuito, sobre a rota ótima (ver "O circuito").
@@ -84,14 +91,14 @@ Cidade em grade **8×8 cruzamentos** (ruas a cada 84 m, ~588 m de lado). A larga
 
 ## Testes automatizados
 
-O build aceita `-corridaTest fuel|race|ambulance` (headless, grava `Builds/test-<modo>.log` com PASS/FAIL): regra do semáforo nas 4 aproximações, lógica de controle com valores simulados (deadzone, curva, gatilhos Xbox/PS, mapas de botão), checkpoints sem colisor, obstáculos na rota e postos alcançáveis, ciclo completo de abastecimento do jogador e dos 3 bots, atropelamento com ambulância (spawn na rua, chegada, recolhimento, jogador liberado dentro do teto) e a corrida inteira em autodrive (tempo, checkpoints, abastecimentos).
+O build aceita `-corridaTest fuel|race|ambulance` (headless, grava `Builds/test-<modo>.log` com PASS/FAIL): regra do semáforo nas 4 aproximações, lógica de controle/calibração com valores simulados, checkpoints sem colisor, obstáculos na rota e postos alcançáveis, **distritos (6 ambientes), semáforos flutuantes (400 ícones, zero colisor), repetição de rota <10%, congestionamento (NPCs nas zonas), multidão nos bloqueios, regra da calçada, tabela/extrato de pontuação**, ciclo completo de abastecimento do jogador e dos 3 bots, atropelamento com ambulância e a corrida inteira em autodrive (tempo, checkpoints, abastecimentos e **placares finais positivos**).
 
 ## Estrutura do código
 
 - `Assets/Scripts/CorridaBootstrap.cs` — ponto de entrada da cena
-- `Assets/Scripts/City.cs` — cidade procedural 8×8, checkpoints, grafo de ruas (Dijkstra p/ GPS e bots), semáforos/linha de parada, postos, eventos
+- `Assets/Scripts/City.cs` — cidade procedural 10×10 com 6 distritos, checkpoints, grafo de ruas (Dijkstra com novidade/congestionamento), semáforos flutuantes/linha de parada, postos, eventos, zonas de trânsito intenso
 - `Assets/Scripts/Cars.cs` — carro do jogador, bots (com abastecimento completo), tráfego, ambulância
-- `Assets/Scripts/Peds.cs` — personagens, balões de fala, pedestres da calçada e da faixa
+- `Assets/Scripts/Peds.cs` — personagens, balões de fala, pedestres da calçada/faixa e multidão dos bloqueios
 - `Assets/Scripts/Pad.cs` — controle Xbox/PlayStation (detecção de layout, deadzone/curva, gatilhos, botões contextuais)
 - `Assets/Scripts/Game.cs` — regras, pontuação, HUD/minimapa/GPS, diálogo de acidente, testes, áudio procedural
 - `Assets/Editor/CorridaEditor.cs` — screenshots e build em batchmode

@@ -8,6 +8,8 @@ public class PersonRig
     public GameObject Go; public Transform ArmL, ArmR, LegL, LegR, Body;
     public float Phase; public bool Fallen, Fleeing, Waving, Gone;
     public bool IsDriver; // motorista (jogador/bot): nao e alvo de soco/atropelamento
+    public bool IsCrowd;  // multidao de bloqueio: guarda o ponto de origem
+    public Vector3 HomePos; public float RespawnT; public float WanderPhase;
     public Vector3 FleeDir; public float FleeTimer;
     Transform bubbleRoot; TextMesh bubbleText; GameObject bubbleBox;
 
@@ -81,6 +83,8 @@ public static class Peds
     public static List<PersonRig> Rigs = new List<PersonRig>();
     public static List<CrosswalkPed> Crosswalks = new List<CrosswalkPed>();
     static List<PersonRig> walkers = new List<PersonRig>();
+    public static List<PersonRig> Crowd = new List<PersonRig>();
+    public static int CrowdCount { get { return Crowd.Count; } }
     static List<List<Vector3>> walkerPaths = new List<List<Vector3>>();
     static List<int> walkerWp = new List<int>();
 
@@ -121,42 +125,82 @@ public static class Peds
         // Preserva pessoas ja criadas nesta cena (ex.: manifestacao da City.Build);
         // remove apenas rigs de cenas anteriores (objetos destruidos).
         Rigs.RemoveAll(r => r.Go == null);
-        Crosswalks.Clear(); walkers.Clear(); walkerPaths.Clear(); walkerWp.Clear();
+        Crosswalks.Clear(); walkers.Clear(); walkerPaths.Clear(); walkerWp.Clear(); Crowd.Clear();
         var rnd = new System.Random(99);
         Color[] shirts = { new Color(0.9f,0.3f,0.3f), new Color(0.25f,0.5f,0.95f), new Color(0.3f,0.8f,0.4f),
             new Color(0.95f,0.8f,0.25f), new Color(0.75f,0.4f,0.9f), new Color(0.95f,0.55f,0.2f), Color.white };
         float[] bc = City.BlockCenters;
-        // Pedestres andando nas calcadas (contorno dos quarteiroes)
-        for (int i = 0; i < 30; i++)
+        // Pedestres nas calcadas: mais gente no Centro/Comercial (areas movimentadas)
+        var busyBlocks = new List<int[]>();
+        for (int bx = 0; bx < 9; bx++) for (int bz = 0; bz < 9; bz++)
         {
-            float cx = bc[rnd.Next(bc.Length)], cz = bc[rnd.Next(bc.Length)];
-            float o = 34f;
+            char d = City.DistrictCharAtBlock(bx, bz);
+            if (d == 'C' || d == 'M') busyBlocks.Add(new[] { bx, bz });
+        }
+        for (int i = 0; i < 48; i++)
+        {
+            int bx, bz;
+            if (i < 30 && busyBlocks.Count > 0) { var b = busyBlocks[rnd.Next(busyBlocks.Count)]; bx = b[0]; bz = b[1]; }
+            else { bx = rnd.Next(9); bz = rnd.Next(9); }
+            float cx = bc[bx], cz = bc[bz];
+            float o = 33f;
             var path = new List<Vector3> {
                 new Vector3(cx-o,0,cz-o), new Vector3(cx+o,0,cz-o), new Vector3(cx+o,0,cz+o), new Vector3(cx-o,0,cz+o) };
             int start = rnd.Next(4);
             var rig = BuildPerson(parent, path[start], shirts[rnd.Next(shirts.Length)], new Color(0.25f, 0.3f, 0.5f), 0);
             walkers.Add(rig); walkerPaths.Add(path); walkerWp.Add((start + 1) % 4);
         }
-        // Pedestres na faixa pedindo passagem (acenando), ao longo das ruas do circuito.
-        // Cada um atravessa uma rua horizontal (avenida 60) de norte p/ sul ou vice-versa.
-        Vector3[,] spots = {
-            { new Vector3(-252f,0,302.5f), new Vector3(-252f,0,285.5f) },
-            { new Vector3(84f,0,201.5f),   new Vector3(84f,0,218.5f) },
-            { new Vector3(-84f,0,134.5f),  new Vector3(-84f,0,117.5f) },
-            { new Vector3(168f,0,-50.5f),  new Vector3(168f,0,-33.5f) },
-            { new Vector3(-168f,0,-33.5f), new Vector3(-168f,0,-50.5f) },
-            { new Vector3(0f,0,-134.5f),   new Vector3(0f,0,-117.5f) },
-            { new Vector3(-84f,0,-218.5f), new Vector3(-84f,0,-201.5f) },
-            { new Vector3(168f,0,-285.5f), new Vector3(168f,0,-302.5f) },
-            { new Vector3(-302.5f,0,84f),  new Vector3(-285.5f,0,84f) },
-            { new Vector3(285.5f,0,-168f), new Vector3(302.5f,0,-168f) },
-        };
-        for (int i = 0; i < spots.GetLength(0); i++)
+        // MULTIDAO NOS BLOQUEIOS: 11 pedestres por evento nas calcadas ao redor e
+        // nas esquinas do desvio - cortar pela calcada fica arriscado (atropelar
+        // chama a ambulancia) e lento. Manifestacao ganha cartazes.
+        foreach (var ev in City.EventCenters)
         {
-            var rig = BuildPerson(parent, spots[i, 0], shirts[i % shirts.Length], new Color(0.2f, 0.2f, 0.25f), 0);
-            rig.Go.transform.LookAt(new Vector3(spots[i, 1].x, 0, spots[i, 1].z));
+            Vector3 dir = ev.StreetNS ? Vector3.forward : Vector3.right;
+            Vector3 right = City.RightOf(dir);
+            float lat = City.RoadW / 2f + 2.3f; // sobre a calcada, colado na pista
+            var spots = new List<Vector3>();
+            float[] alongs = { -20f, -14f, -8f, -3f, 3f, 8f, 14f, 20f };
+            for (int i = 0; i < alongs.Length; i++)
+                spots.Add(ev.Mid + dir * alongs[i] + right * (i % 2 == 0 ? lat : -lat));
+            // esquinas dos cruzamentos do desvio (pontas da aresta bloqueada)
+            Vector3 a = City.NodePos(ev.NodeA), b = City.NodePos(ev.NodeB);
+            spots.Add(a + right * lat - dir * 9f);
+            spots.Add(a - right * lat - dir * 9f);
+            spots.Add(b + right * lat + dir * 9f);
+            foreach (var pos in spots)
+            {
+                var rig = BuildPerson(parent, new Vector3(pos.x, 0, pos.z),
+                    shirts[rnd.Next(shirts.Length)], new Color(0.22f, 0.22f, 0.32f), rnd.Next(0, 360));
+                rig.IsCrowd = true;
+                rig.HomePos = rig.Go.transform.position;
+                rig.WanderPhase = (float)rnd.NextDouble() * 6.28f;
+                if (ev.Type == "manifestacao" && Crowd.Count % 3 == 0)
+                    U.Box(rig.Go.transform, "Cartaz", new Vector3(0, 2.55f, 0.15f),
+                        new Vector3(1.15f, 0.8f, 0.06f), Color.white, false);
+                Crowd.Add(rig);
+            }
+        }
+        // Pedestres na faixa pedindo passagem (acenando), espalhados pelos distritos.
+        Vector3[,] spots2 = {
+            { new Vector3(-304f,0,350.5f), new Vector3(-304f,0,333.5f) },
+            { new Vector3(76f,0,265.5f),   new Vector3(76f,0,282.5f) },
+            { new Vector3(228f,0,122.5f),  new Vector3(228f,0,105.5f) },
+            { new Vector3(350.5f,0,76f),   new Vector3(333.5f,0,76f) },
+            { new Vector3(152f,0,-29.5f),  new Vector3(152f,0,-46.5f) },
+            { new Vector3(-76f,0,-46.5f),  new Vector3(-76f,0,-29.5f) },
+            { new Vector3(-228f,0,46.5f),  new Vector3(-228f,0,29.5f) },
+            { new Vector3(76f,0,-181.5f),  new Vector3(76f,0,-198.5f) },
+            { new Vector3(-350.5f,0,-152f),new Vector3(-333.5f,0,-152f) },
+            { new Vector3(304f,0,-265.5f), new Vector3(304f,0,-282.5f) },
+            { new Vector3(-152f,0,198.5f), new Vector3(-152f,0,181.5f) },
+            { new Vector3(0f,0,105.5f),    new Vector3(0f,0,122.5f) },
+        };
+        for (int i = 0; i < spots2.GetLength(0); i++)
+        {
+            var rig = BuildPerson(parent, spots2[i, 0], shirts[i % shirts.Length], new Color(0.2f, 0.2f, 0.25f), 0);
+            rig.Go.transform.LookAt(new Vector3(spots2[i, 1].x, 0, spots2[i, 1].z));
             U.Text(rig.Go.transform, "!", new Vector3(0, 2.7f, 0), 0.22f, new Color(1f, 0.8f, 0.1f), Quaternion.identity);
-            Crosswalks.Add(new CrosswalkPed { Rig = rig, From = spots[i, 0], To = spots[i, 1] });
+            Crosswalks.Add(new CrosswalkPed { Rig = rig, From = spots2[i, 0], To = spots2[i, 1] });
         }
     }
 
@@ -217,10 +261,83 @@ public static class Peds
     public static void Tick(float dt)
     {
         var player = Game.Player;
+        // Multidao dos bloqueios: vagueia perto do ponto, foge de carro rapido,
+        // gesticula/reclama se o carro passar devagar colado na calcada.
+        foreach (var r in Crowd)
+        {
+            if (r.Go == null) continue;
+            float distP = Vector3.Distance(player.transform.position, r.Go.transform.position);
+            if (distP > 230f) { if (r.Go.activeSelf) r.Go.SetActive(false); continue; }
+            if (!r.Go.activeSelf && !r.Gone) r.Go.SetActive(true);
+            if (r.Fallen)
+            {
+                AnimateRig(r, 0, dt);
+                if (!Game.AmbulanceOnScene)
+                {
+                    r.RespawnT -= dt;
+                    if (r.RespawnT <= 0f)
+                    {
+                        r.Fallen = false; r.Gone = false;
+                        r.Go.SetActive(true);
+                        r.Go.transform.position = r.HomePos;
+                        r.Body.localRotation = Quaternion.identity;
+                        r.Body.localPosition = Vector3.zero;
+                    }
+                }
+                continue;
+            }
+            if (r.Gone) { r.RespawnT = 22f; r.Fallen = true; continue; }
+            if (r.Fleeing)
+            {
+                r.FleeTimer -= dt;
+                r.Go.transform.position += r.FleeDir * 4.4f * dt;
+                r.Go.transform.rotation = Quaternion.Euler(0, Mathf.Atan2(r.FleeDir.x, r.FleeDir.z) * Mathf.Rad2Deg, 0);
+                AnimateRig(r, 1.7f, dt);
+                if (r.FleeTimer <= 0)
+                {
+                    r.Fleeing = false;
+                    // volta p/ perto do ponto do bloqueio
+                    r.Go.transform.position = Vector3.Lerp(r.Go.transform.position, r.HomePos, 0.6f);
+                }
+                CheckHit(r, player);
+                continue;
+            }
+            if (!Game.OnFoot && distP < 11f && Mathf.Abs(player.Speed) > 4.5f)
+            {
+                r.Fleeing = true; r.FleeTimer = 1.6f;
+                Vector3 away = r.Go.transform.position - player.transform.position; away.y = 0;
+                r.FleeDir = away.sqrMagnitude > 0.01f ? away.normalized : Vector3.forward;
+                continue;
+            }
+            if (!Game.OnFoot && distP < 8f && Mathf.Abs(player.Speed) > 1.2f)
+            {
+                // reclamando com o carro na calcada
+                Vector3 toCar = player.transform.position - r.Go.transform.position;
+                r.Go.transform.rotation = Quaternion.Euler(0, Mathf.Atan2(toCar.x, toCar.z) * Mathf.Rad2Deg, 0);
+                AnimateArguing(r, true, dt);
+                CheckHit(r, player);
+                continue;
+            }
+            r.WanderPhase += dt * 0.55f;
+            Vector3 wander = r.HomePos + new Vector3(Mathf.Sin(r.WanderPhase) * 1.6f, 0, Mathf.Cos(r.WanderPhase * 0.8f) * 1.6f);
+            Vector3 toW = wander - r.Go.transform.position; toW.y = 0;
+            if (toW.magnitude > 0.25f)
+            {
+                r.Go.transform.position += toW.normalized * 0.85f * dt;
+                r.Go.transform.rotation = Quaternion.Slerp(r.Go.transform.rotation,
+                    Quaternion.Euler(0, Mathf.Atan2(toW.x, toW.z) * Mathf.Rad2Deg, 0), dt * 5f);
+                AnimateRig(r, 0.55f, dt);
+            }
+            else AnimateRig(r, 0f, dt);
+            CheckHit(r, player);
+        }
         for (int i = 0; i < walkers.Count; i++)
         {
             var r = walkers[i];
-            if (r.Gone || !r.Go.activeSelf) continue;
+            if (r.Gone) continue;
+            if (Vector3.Distance(player.transform.position, r.Go.transform.position) > 240f)
+            { if (r.Go.activeSelf) r.Go.SetActive(false); continue; }
+            if (!r.Go.activeSelf) r.Go.SetActive(true);
             if (r.Fallen) { AnimateRig(r, 0, dt); continue; }
             if (r.Fleeing)
             {
@@ -263,6 +380,9 @@ public static class Peds
             if (r.Gone) continue;
             if (r.Fallen) { AnimateRig(r, 0, dt); continue; }
             Vector3 ppos = player.transform.position;
+            if (cw.State == 0 && Vector3.Distance(ppos, r.Go.transform.position) > 240f)
+            { if (r.Go.activeSelf) r.Go.SetActive(false); continue; }
+            if (!r.Go.activeSelf) r.Go.SetActive(true);
             float distPlayer = Vector3.Distance(ppos, r.Go.transform.position);
             if (cw.State == 0)
             {
@@ -275,7 +395,7 @@ public static class Peds
                     if (!Game.OnFoot && Mathf.Abs(player.Speed) < 0.6f && distPlayer < 23f && Game.RaceStarted)
                     {
                         cw.State = 1; r.Waving = false;
-                        if (!cw.Rewarded) { cw.Rewarded = true; Game.AddScore(50, "Deu passagem ao pedestre"); }
+                        if (!cw.Rewarded) { cw.Rewarded = true; Game.AddScore(Game.ScoreYield, "Deu passagem ao pedestre"); }
                     }
                     else if (cw.WaitTimer > 20f) { cw.State = 1; r.Waving = false; }
                     Vector3 mid = (cw.From + cw.To) / 2f;
@@ -283,7 +403,7 @@ public static class Peds
                         Vector3.Distance(ppos, mid) < 4.5f)
                     {
                         cw.Penalized = true;
-                        Game.AddScore(-60, "Nao deu passagem ao pedestre");
+                        Game.AddScore(-40, "Nao deu passagem ao pedestre");
                         cw.State = 1; r.Waving = false;
                     }
                 }

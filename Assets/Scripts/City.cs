@@ -1,45 +1,119 @@
 using UnityEngine;
 using System.Collections.Generic;
 
-// Cidade procedural 8x8 cruzamentos (ruas a cada 84 m, ~588 m de lado) +
-// circuito desencontrado de 8 checkpoints que forca curvas o tempo todo.
-// Obstaculos estrategicos caem sobre a rota otima de cada trecho.
+// Cidade procedural 10x10 cruzamentos (ruas a cada 76 m, ~684 m de lado) com
+// 6 distritos de identidade propria + circuito de 8 checkpoints pelos distritos.
+// A rota do circuito usa bonus de novidade no Dijkstra (evita repetir ruas) e
+// penalidade de congestionamento; obstaculos caem sobre a rota de cada trecho.
 public class Station { public Vector3 ParkPos; public Vector3 PumpPos; public Vector3 EntrancePos; public string Name; }
 public class NoParkZone { public Vector3 Center; public Vector3 Size; }
 public class ChicaneZone { public Vector3 Center; public Vector3 Dir; public float Length; }
+public class EventCenter { public Vector3 Mid; public string Type; public bool StreetNS; public int NodeA; public int NodeB; }
+public class CongestionZone { public string Name; public Vector3 Center; public Vector2 Size; }
 
 public static class City
 {
-    public const int N = 8;
-    public const float Spacing = 84f;
-    public static readonly float[] Coords = { -294f, -210f, -126f, -42f, 42f, 126f, 210f, 294f };
-    public static readonly float[] BlockCenters = { -252f, -168f, -84f, 0f, 84f, 168f, 252f };
+    public const int N = 10;
+    public const float Spacing = 76f;
+    public static readonly float[] Coords = { -342f, -266f, -190f, -114f, -38f, 38f, 114f, 190f, 266f, 342f };
+    public static readonly float[] BlockCenters = { -304f, -228f, -152f, -76f, 0f, 76f, 152f, 228f, 304f };
     public const float RoadW = 13f;
-    public const float WorldHalf = 336f;
-    public static Vector3 StartPos = new Vector3(-294f, 0f, -252f);
-    public static Vector3 FinishPos = new Vector3(294f, 0f, -294f);
-    // Circuito desencontrado: nenhum trecho longo em linha reta ate o proximo CP
-    // (exceto onde um obstaculo estrategico quebra a reta no meio).
+    public const float WorldHalf = 384f;
+    public static Vector3 StartPos = new Vector3(-342f, 0f, -304f);
+    public static Vector3 FinishPos = new Vector3(342f, 0f, -342f);
+    // Circuito pelos distritos: Universitario -> Centro -> Parque -> Comercial
+    // -> Industrial -> Comercial -> Centro -> Residencial -> chegada no sudeste.
+    // Com o bonus de novidade, a rota sugerida quase nao repete ruas.
     public static readonly Vector3[] Checkpoints = {
-        new Vector3(-294f, 0f, 294f),  // CP1 noroeste
-        new Vector3(294f, 0f, 210f),   // CP2 leste-norte
-        new Vector3(-210f, 0f, 126f),  // CP3 volta p/ oeste
-        new Vector3(210f, 0f, 42f),    // CP4
-        new Vector3(-294f, 0f, -42f),  // CP5 oeste-centro
-        new Vector3(126f, 0f, -126f),  // CP6
-        new Vector3(-210f, 0f, -210f), // CP7 sudoeste interno
-        new Vector3(42f, 0f, -294f),   // CP8 sul, antes da chegada
+        new Vector3(-342f, 0f, 342f),  // CP1 noroeste (Universitario)
+        new Vector3(38f, 0f, 342f),    // CP2 norte (Centro)
+        new Vector3(342f, 0f, 190f),   // CP3 leste (Parque)
+        new Vector3(342f, 0f, -38f),   // CP4 avenida comercial leste
+        new Vector3(190f, 0f, -342f),  // CP5 sul (Industrial)
+        new Vector3(-114f, 0f, -38f),  // CP6 avenida comercial oeste
+        new Vector3(114f, 0f, 266f),   // CP7 Centro/Parque
+        new Vector3(-190f, 0f, -266f), // CP8 sudoeste (Residencial)
     };
+    // Distritos por quarteirao [bz][bx], bz=8 (norte) .. 0 (sul):
+    // U=Universitario C=Centro P=Parque M=Comercial I=Industrial R=Residencial
+    static readonly string[] DistrictRows = {
+        "UUURCCPPP", // bz=8
+        "UURRCCPPP", // bz=7
+        "RRRMMMMPP", // bz=6
+        "RRMMMMMMR", // bz=5
+        "RRMMMMMMR", // bz=4 (avenida comercial z=-38)
+        "RRRRMRRII", // bz=3
+        "RRRRRRIII", // bz=2
+        "RRRRRRIII", // bz=1
+        "RRRRRRIII", // bz=0
+    };
+    public static string DistrictName(char c)
+    {
+        switch (c)
+        {
+            case 'U': return "Universitario";
+            case 'C': return "Centro";
+            case 'P': return "Parque";
+            case 'M': return "Comercial";
+            case 'I': return "Industrial";
+            default: return "Residencial";
+        }
+    }
+    public static char DistrictCharAtBlock(int bx, int bz)
+    {
+        bx = Mathf.Clamp(bx, 0, 8); bz = Mathf.Clamp(bz, 0, 8);
+        return DistrictRows[8 - bz][bx];
+    }
+    public static string DistrictAt(Vector3 p)
+    {
+        int bx = Mathf.Clamp(Mathf.FloorToInt((p.x - Coords[0]) / Spacing), 0, 8);
+        int bz = Mathf.Clamp(Mathf.FloorToInt((p.z - Coords[0]) / Spacing), 0, 8);
+        return DistrictName(DistrictCharAtBlock(bx, bz));
+    }
+    public static Color DistrictTint(char c)
+    {
+        switch (c)
+        {
+            case 'U': return new Color(0.62f, 0.5f, 0.95f);
+            case 'C': return new Color(0.4f, 0.65f, 0.95f);
+            case 'P': return new Color(0.25f, 0.75f, 0.35f);
+            case 'M': return new Color(0.98f, 0.62f, 0.2f);
+            case 'I': return new Color(0.62f, 0.55f, 0.45f);
+            default: return new Color(0.85f, 0.85f, 0.5f);
+        }
+    }
+    // Zonas de transito intenso (muito NPC, devagar, mancha no minimapa).
+    public static readonly CongestionZone[] CongestionZones = {
+        new CongestionZone { Name = "Centro", Center = new Vector3(38f, 0, 266f), Size = new Vector2(228f, 228f) },
+        new CongestionZone { Name = "Av. Comercial", Center = new Vector3(0f, 0, -38f), Size = new Vector2(608f, 76f) },
+    };
+    public static bool InCongestion(Vector3 p, out string zoneName)
+    {
+        foreach (var z in CongestionZones)
+            if (Mathf.Abs(p.x - z.Center.x) < z.Size.x / 2f && Mathf.Abs(p.z - z.Center.z) < z.Size.y / 2f)
+            { zoneName = z.Name; return true; }
+        zoneName = null; return false;
+    }
+    public static bool InCongestion(Vector3 p) { string z; return InCongestion(p, out z); }
     public static HashSet<string> Blocked = new HashSet<string>();
     public static List<Station> Stations = new List<Station>();
     public static List<NoParkZone> NoPark = new List<NoParkZone>();
     public static List<string> EventNames = new List<string>();
     public static List<string> EventSlots = new List<string>(); // onde cada obstaculo caiu (trecho/aresta)
     public static List<ChicaneZone> Chicanes = new List<ChicaneZone>();
+    public static List<EventCenter> EventCenters = new List<EventCenter>();
+    public static float RouteOverlapPercent; // % da rota do circuito que repete rua
+    public static int RouteEdgesTotal, RouteEdgesRepeated;
     public static float RouteLengthNoEvents; // rota otima sem bloqueios (p/ medir o desvio)
     public static Renderer[] StartLightR = new Renderer[3];
     // [no][aproximacao 0=norte 1=sul 2=leste 3=oeste] -> luzes [verde,amarelo,vermelho]
     static Renderer[][][] lightR;
+    static Transform[][] lightGroups;   // [no][aproximacao] semaforo flutuante
+    static Vector3[][] lightBasePos;
+    static int[][] lightAppliedState;
+    static bool[][] lightActive;
+    public static int FloatLightCount, FloatLightColliders;
+    public const float FloatLightHeight = 4.0f; // tamanho de um carro
     static Renderer[] cpBeacons = new Renderer[Checkpoints.Length];
     static List<Transform> clouds = new List<Transform>();
     static List<Transform> jets = new List<Transform>();
@@ -55,11 +129,14 @@ public static class City
         { float d = (NodePos(NodeId(i, j)) - p).sqrMagnitude; if (d < bd) { bd = d; bi = i; bj = j; } }
         return NodeId(bi, bj);
     }
-    static string EdgeKey(int a, int b) { return a < b ? a + "-" + b : b + "-" + a; }
+    public static string EdgeKey(int a, int b) { return a < b ? a + "-" + b : b + "-" + a; }
     public static bool EdgeBlocked(int a, int b) { return Blocked.Contains(EdgeKey(a, b)); }
 
-    // Dijkstra no grafo de ruas (respeita ruas bloqueadas). jitter>0 varia rotas dos bots.
-    public static List<Vector3> Route(Vector3 from, Vector3 to, float jitter = 0f, System.Random rnd = null)
+    // Dijkstra no grafo de ruas (respeita bloqueios). jitter varia rotas dos bots;
+    // avoidEdges = bonus de novidade (rua ja usada custa mais, prefere rua nova);
+    // congestionPenalty faz o GPS preferir fugir das zonas de transito intenso.
+    public static List<Vector3> Route(Vector3 from, Vector3 to, float jitter = 0f, System.Random rnd = null,
+        HashSet<string> avoidEdges = null, float congestionPenalty = 18f)
     {
         int start = NearestNode(from), goal = NearestNode(to);
         var dist = new float[N * N]; var prev = new int[N * N]; var done = new bool[N * N];
@@ -80,6 +157,8 @@ public static class City
                 int v = NodeId(vx, vz);
                 if (EdgeBlocked(u, v)) continue;
                 float w = Spacing + (jitter > 0 && rnd != null ? (float)rnd.NextDouble() * jitter : 0f);
+                if (avoidEdges != null && avoidEdges.Contains(EdgeKey(u, v))) w += 46f; // novidade
+                if (congestionPenalty > 0f && InCongestion((NodePos(u) + NodePos(v)) / 2f)) w += congestionPenalty;
                 if (dist[u] + w < dist[v]) { dist[v] = dist[u] + w; prev[v] = u; }
             }
         }
@@ -103,13 +182,83 @@ public static class City
         foreach (var v in p) { L += Vector3.Distance(c, v); c = v; }
         return L;
     }
-    // Rota completa do circuito (largada -> CP1..CP7 -> chegada) pelo GPS.
+    // Registra as arestas de um caminho (p/ bonus de novidade).
+    public static void AddPathEdges(List<Vector3> path, HashSet<string> used)
+    {
+        for (int i = 0; i + 1 < path.Count; i++)
+        {
+            int a = NearestNode(path[i]), b = NearestNode(path[i + 1]);
+            if (a != b) used.Add(EdgeKey(a, b));
+        }
+    }
+    // Rota completa do circuito (largada -> CP1..CP8 -> chegada) com novidade,
+    // medindo quantas ruas se repetem (objetivo: minimo possivel).
     public static float SuggestedRouteLength()
     {
         float total = 0f; Vector3 from = StartPos;
-        foreach (var cp in Checkpoints) { total += RouteLength(Route(from, cp), from); from = cp; }
-        total += RouteLength(Route(from, FinishPos), from);
+        var used = new HashSet<string>();
+        var counts = new Dictionary<string, int>();
+        var legs = new List<Vector3>(Checkpoints); legs.Add(FinishPos);
+        foreach (var dest in legs)
+        {
+            var path = Route(from, dest, 0f, null, used);
+            total += RouteLength(path, from);
+            for (int i = 0; i + 1 < path.Count; i++)
+            {
+                int a = NearestNode(path[i]), b = NearestNode(path[i + 1]);
+                if (a == b) continue;
+                string k = EdgeKey(a, b);
+                counts[k] = counts.ContainsKey(k) ? counts[k] + 1 : 1;
+            }
+            AddPathEdges(path, used);
+            from = dest;
+        }
+        RouteEdgesTotal = 0; RouteEdgesRepeated = 0;
+        foreach (var kv in counts)
+        {
+            RouteEdgesTotal += kv.Value;
+            if (kv.Value > 1) RouteEdgesRepeated += kv.Value - 1;
+        }
+        RouteOverlapPercent = RouteEdgesTotal > 0 ? 100f * RouteEdgesRepeated / RouteEdgesTotal : 0f;
         return total;
+    }
+    // Aresta de rua onde o ponto esta (p/ registrar ruas ja usadas pelo jogador).
+    public static bool EdgeAt(Vector3 p, out string key)
+    {
+        key = null;
+        float bestD = RoadW / 2f + 1f;
+        for (int i = 0; i < N; i++)
+        {
+            float dv = Mathf.Abs(p.x - Coords[i]);
+            if (dv < bestD && p.z > Coords[0] && p.z < Coords[N - 1])
+            {
+                int j = Mathf.Clamp(Mathf.FloorToInt((p.z - Coords[0]) / Spacing), 0, N - 2);
+                bestD = dv; key = EdgeKey(NodeId(i, j), NodeId(i, j + 1));
+            }
+            float dh = Mathf.Abs(p.z - Coords[i]);
+            if (dh < bestD && p.x > Coords[0] && p.x < Coords[N - 1])
+            {
+                int j = Mathf.Clamp(Mathf.FloorToInt((p.x - Coords[0]) / Spacing), 0, N - 2);
+                bestD = dh; key = EdgeKey(NodeId(j, i), NodeId(j + 1, i));
+            }
+        }
+        return key != null;
+    }
+    // Calcada = dentro da cidade, longe do centro de qualquer rua, fora de posto.
+    public static bool IsOnSidewalk(Vector3 p)
+    {
+        if (Mathf.Abs(p.x) > Coords[N - 1] + RoadW / 2f || Mathf.Abs(p.z) > Coords[N - 1] + RoadW / 2f)
+            return false;
+        float dRoad = 1e9f;
+        foreach (float c in Coords)
+        {
+            dRoad = Mathf.Min(dRoad, Mathf.Abs(p.x - c));
+            dRoad = Mathf.Min(dRoad, Mathf.Abs(p.z - c));
+        }
+        if (dRoad < RoadW / 2f + 0.8f) return false;
+        foreach (var st in Stations)
+            if (Vector3.Distance(new Vector3(p.x, 0, p.z), st.ParkPos) < 42f) return false;
+        return true;
     }
     // Distancia Manhattan do checkpoint idx ate a chegada (passando pelos demais).
     public static float RemainingFromCheckpoint(int idx)
@@ -192,11 +341,11 @@ public static class City
     }
     public static int SpeedLimitAt(Vector3 p)
     {
-        // Avenidas 60: horizontais z=-210/-42/126 e verticais x=-294 (largada) e x=42.
-        foreach (float c in new[] { -210f, -42f, 126f })
+        // Avenidas 60: horizontais z=-190/-38/114 e verticais x=-342 (largada) e x=38.
+        foreach (float c in new[] { -190f, -38f, 114f })
             if (Mathf.Abs(p.z - c) < RoadW / 2f + 2f) return 60;
-        if (Mathf.Abs(p.x + 294f) < RoadW / 2f + 2f || Mathf.Abs(p.x - 42f) < RoadW / 2f + 2f) return 60;
-        return 40;
+        if (Mathf.Abs(p.x + 342f) < RoadW / 2f + 2f || Mathf.Abs(p.x - 38f) < RoadW / 2f + 2f) return 60;
+        return 50; // ruas comuns 50 (cidade maior, corrida sem virar maratona)
     }
 
     static Material RoadMat()
@@ -228,13 +377,16 @@ public static class City
     public static void Build()
     {
         Root = new GameObject("Cidade").transform;
-        Blocked.Clear(); Stations.Clear(); NoPark.Clear(); EventNames.Clear(); EventSlots.Clear(); Chicanes.Clear();
+        Blocked.Clear(); Stations.Clear(); NoPark.Clear(); EventNames.Clear(); EventSlots.Clear(); Chicanes.Clear(); EventCenters.Clear();
         clouds.Clear(); jets.Clear(); lastPhase = -1;
         lightR = new Renderer[N * N][][];
+        lightGroups = new Transform[N * N][]; lightBasePos = new Vector3[N * N][];
+        lightAppliedState = new int[N * N][]; lightActive = new bool[N * N][];
+        FloatLightCount = 0; FloatLightColliders = 0;
         var rnd = new System.Random(7);
 
         RenderSettings.fog = true; RenderSettings.fogColor = new Color(0.75f, 0.85f, 0.95f);
-        RenderSettings.fogMode = FogMode.Linear; RenderSettings.fogStartDistance = 300f; RenderSettings.fogEndDistance = 1050f;
+        RenderSettings.fogMode = FogMode.Linear; RenderSettings.fogStartDistance = 340f; RenderSettings.fogEndDistance = 1250f;
         RenderSettings.ambientLight = new Color(0.78f, 0.8f, 0.84f);
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
         QualitySettings.shadowDistance = 150f;
@@ -242,18 +394,18 @@ public static class City
         sun.type = LightType.Directional; sun.intensity = 1.25f; sun.color = new Color(1f, 0.93f, 0.8f);
         sun.shadows = LightShadows.Soft; sun.shadowStrength = 0.45f; sun.transform.rotation = Quaternion.Euler(52f, -38f, 0f);
 
-        U.Box(Root, "Grama", new Vector3(0, -0.55f, 0), new Vector3(1500, 1, 1500), new Color(0.32f, 0.56f, 0.3f)); // colisor = chao dos carros
+        U.Box(Root, "Grama", new Vector3(0, -0.55f, 0), new Vector3(1700, 1, 1700), new Color(0.32f, 0.56f, 0.3f)); // colisor = chao dos carros
         for (int i = 0; i < 14; i++)
         {
             float a = i / 14f * Mathf.PI * 2f;
-            var hill = U.Sph(Root, "Colina", new Vector3(Mathf.Cos(a) * 580f, -10f, Mathf.Sin(a) * 580f), 95f + (i % 3) * 28f, new Color(0.3f, 0.55f, 0.35f));
+            var hill = U.Sph(Root, "Colina", new Vector3(Mathf.Cos(a) * 700f, -10f, Mathf.Sin(a) * 700f), 95f + (i % 3) * 28f, new Color(0.3f, 0.55f, 0.35f));
             hill.transform.localScale = new Vector3(hill.transform.localScale.x, 40f, hill.transform.localScale.z);
             hill.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
         for (int i = 0; i < 14; i++)
         {
             var cl = new GameObject("Nuvem").transform; cl.SetParent(Root, false);
-            cl.position = new Vector3(rnd.Next(-480, 480), 95 + rnd.Next(0, 30), rnd.Next(-480, 480));
+            cl.position = new Vector3(rnd.Next(-560, 560), 95 + rnd.Next(0, 30), rnd.Next(-560, 560));
             for (int k = 0; k < 4; k++)
             {
                 var puff = U.Sph(cl, "p", new Vector3(k * 8f - 12f, rnd.Next(-1, 2), rnd.Next(-3, 3)), 6f + rnd.Next(0, 5), new Color(1f, 1f, 1f));
@@ -299,65 +451,184 @@ public static class City
             BuildTrafficLights(n, NodeId(i, j));
         }
 
-        // Quarteiroes 7x7
+        // Quarteiroes 9x9 por DISTRITO (cada um com arquitetura/paleta propria)
         Color[] palette = { new Color(0.95f,0.75f,0.55f), new Color(0.65f,0.8f,0.95f), new Color(0.95f,0.65f,0.6f),
             new Color(0.75f,0.9f,0.7f), new Color(0.9f,0.85f,0.6f), new Color(0.8f,0.7f,0.95f), new Color(0.95f,0.9f,0.85f) };
-        // Postos espalhados ao longo do circuito (entrada pela rua ao sul do quarteirao)
-        int[,] stationBlocks = { {1,5}, {5,5}, {2,3}, {5,2}, {1,1}, {4,0} };
-        for (int bx = 0; bx < 7; bx++) for (int bz = 0; bz < 7; bz++)
+        // Postos espalhados pelos distritos (entrada pela rua ao sul do quarteirao)
+        int[,] stationBlocks = { {1,5}, {4,7}, {7,5}, {2,2}, {5,3}, {8,2}, {0,6} };
+        for (int bx = 0; bx < 9; bx++) for (int bz = 0; bz < 9; bz++)
         {
             Vector3 center = new Vector3(BlockCenters[bx], 0, BlockCenters[bz]);
-            U.Box(Root, "Calcada", center + Vector3.up * 0.09f, new Vector3(71, 0.18f, 71), new Color(0.58f, 0.58f, 0.56f), false);
+            char dist = DistrictCharAtBlock(bx, bz);
+            Color walkC = dist == 'P' ? new Color(0.4f, 0.62f, 0.36f)
+                : dist == 'I' ? new Color(0.52f, 0.5f, 0.48f)
+                : dist == 'M' ? new Color(0.66f, 0.6f, 0.55f)
+                : new Color(0.6f, 0.6f, 0.58f);
+            U.Box(Root, "Calcada", center + Vector3.up * 0.09f, new Vector3(63, 0.18f, 63), walkC, false);
             bool isStation = false;
-            for (int s = 0; s < stationBlocks.GetLength(0); s++)
-                if (stationBlocks[s, 0] == bx && stationBlocks[s, 1] == bz) isStation = true;
+            for (int stI = 0; stI < stationBlocks.GetLength(0); stI++)
+                if (stationBlocks[stI, 0] == bx && stationBlocks[stI, 1] == bz) isStation = true;
             if (isStation) { BuildStation(center, Stations.Count); continue; }
-            if (bx == 6 && bz == 6) { BuildHillPark(center); continue; }
-            for (int qx = 0; qx < 2; qx++) for (int qz = 0; qz < 2; qz++)
-            {
-                float h = 11f + rnd.Next(0, 26);
-                Vector3 bp = center + new Vector3(qx == 0 ? -17.5f : 17.5f, h / 2f, qz == 0 ? -17.5f : 17.5f);
-                var b = U.Box(Root, "Predio", bp, new Vector3(27f, h, 27f), Color.white);
-                b.GetComponent<Renderer>().sharedMaterial = U.FacadeMat(palette[rnd.Next(palette.Length)]);
-                U.Box(Root, "Telhado", bp + Vector3.up * (h / 2f + 0.35f), new Vector3(28.2f, 0.7f, 28.2f), new Color(0.45f, 0.32f, 0.28f), false);
-            }
-            Tree(center + new Vector3(-32, 0, -32)); Tree(center + new Vector3(32, 0, 32));
+            if (bx == 8 && bz == 8) { BuildHillPark(center); continue; }
+            if (dist == 'C') BuildCentroBlock(center, rnd, palette);
+            else if (dist == 'M') BuildComercialBlock(center, rnd, palette);
+            else if (dist == 'I') BuildIndustrialBlock(center, rnd);
+            else if (dist == 'P') BuildParqueBlock(center, rnd, bx, bz);
+            else if (dist == 'U') BuildUniversitarioBlock(center, rnd, palette);
+            else BuildResidencialBlock(center, rnd, palette);
         }
         // Postes de luz e placas de limite
         foreach (float c in Coords)
         {
-            for (float t = -252f; t <= 252f; t += 56f)
+            for (float t = -304f; t <= 304f; t += 76f)
             {
                 Lamp(new Vector3(c + RoadW / 2f + 1f, 0, t));
                 Lamp(new Vector3(t, 0, c - RoadW / 2f - 1f));
             }
-            int vLim = (c == -294f || c == 42f) ? 60 : 40;
-            int hLim = (c == -210f || c == -42f || c == 126f) ? 60 : 40;
-            SpeedSign(new Vector3(c + RoadW / 2f + 1.2f, 0, -252f), vLim, 180f);
-            SpeedSign(new Vector3(c - RoadW / 2f - 1.2f, 0, 252f), vLim, 0f);
-            SpeedSign(new Vector3(-252f, 0, c - RoadW / 2f - 1.2f), hLim, 90f);
-            SpeedSign(new Vector3(252f, 0, c + RoadW / 2f + 1.2f), hLim, 270f);
+            int vLim = (c == -342f || c == 38f) ? 60 : 50;
+            int hLim = (c == -190f || c == -38f || c == 114f) ? 60 : 50;
+            SpeedSign(new Vector3(c + RoadW / 2f + 1.2f, 0, -304f), vLim, 180f);
+            SpeedSign(new Vector3(c - RoadW / 2f - 1.2f, 0, 304f), vLim, 0f);
+            SpeedSign(new Vector3(-304f, 0, c - RoadW / 2f - 1.2f), hLim, 90f);
+            SpeedSign(new Vector3(304f, 0, c + RoadW / 2f + 1.2f), hLim, 270f);
         }
         // Entorno da cidade
-        for (float t = -308f; t <= 308f; t += 35f)
+        for (float t = -342f; t <= 342f; t += 38f)
         {
-            Tree(new Vector3(-330f, 0, t)); Tree(new Vector3(330f, 0, t + 17f));
-            Tree(new Vector3(t, 0, -330f)); Tree(new Vector3(t + 17f, 0, 330f));
+            Tree(new Vector3(-378f, 0, t)); Tree(new Vector3(378f, 0, t + 19f));
+            Tree(new Vector3(t, 0, -378f)); Tree(new Vector3(t + 19f, 0, 378f));
         }
-        for (int i = 0; i < 14; i++)
+        for (int i = 0; i < 16; i++)
         {
-            float t = -280f + i * 43f;
-            var h1 = U.Box(Root, "Casa", new Vector3(-362f, 3.5f, t), new Vector3(12f, 7f, 14f), Color.white);
+            float t = -320f + i * 43f;
+            var h1 = U.Box(Root, "Casa", new Vector3(-412f, 3.5f, t), new Vector3(12f, 7f, 14f), Color.white);
             h1.GetComponent<Renderer>().sharedMaterial = U.FacadeMat(palette[i % palette.Length]);
-            U.Box(Root, "TelhadoCasa", new Vector3(-362f, 7.4f, t), new Vector3(13f, 0.8f, 15f), new Color(0.6f, 0.3f, 0.22f), false);
-            var h2 = U.Box(Root, "Casa", new Vector3(t, 3.5f, -362f), new Vector3(14f, 7f, 12f), Color.white);
+            U.Box(Root, "TelhadoCasa", new Vector3(-412f, 7.4f, t), new Vector3(13f, 0.8f, 15f), new Color(0.6f, 0.3f, 0.22f), false);
+            var h2 = U.Box(Root, "Casa", new Vector3(t, 3.5f, -412f), new Vector3(14f, 7f, 12f), Color.white);
             h2.GetComponent<Renderer>().sharedMaterial = U.FacadeMat(palette[(i + 3) % palette.Length]);
-            U.Box(Root, "TelhadoCasa", new Vector3(t, 7.4f, -362f), new Vector3(15f, 0.8f, 13f), new Color(0.6f, 0.3f, 0.22f), false);
+            U.Box(Root, "TelhadoCasa", new Vector3(t, 7.4f, -412f), new Vector3(15f, 0.8f, 13f), new Color(0.6f, 0.3f, 0.22f), false);
         }
         BuildStartFinish();
         BuildCheckpointArches();
         BuildNoParkZones();
         BuildEvents(new System.Random(System.DateTime.Now.Millisecond + 13));
+    }
+
+
+    // ---------- Distritos ----------
+    static void BuildCentroBlock(Vector3 center, System.Random rnd, Color[] palette)
+    {
+        // Torres altas de vidro + praca com arvores
+        Color[] glass = { new Color(0.45f,0.65f,0.9f), new Color(0.55f,0.75f,0.95f), new Color(0.4f,0.55f,0.8f) };
+        for (int q = 0; q < 2; q++)
+        {
+            float h = 30f + rnd.Next(0, 20);
+            Vector3 bp = center + new Vector3(q == 0 ? -15f : 15f, h / 2f, q == 0 ? -12f : 12f);
+            var b = U.Box(Root, "TorreCentro", bp, new Vector3(22f, h, 22f), Color.white);
+            b.GetComponent<Renderer>().sharedMaterial = U.FacadeMat(glass[rnd.Next(glass.Length)]);
+            U.Box(Root, "Telhado", bp + Vector3.up * (h / 2f + 0.4f), new Vector3(23f, 0.8f, 23f), new Color(0.25f, 0.3f, 0.38f), false);
+            if (q == 0) U.Cyl(Root, "Antena", bp + Vector3.up * (h / 2f + 3f), 0.12f, 5f, new Color(0.4f, 0.42f, 0.46f), false);
+        }
+        Tree(center + new Vector3(-26, 0, 24)); Tree(center + new Vector3(26, 0, -24));
+        U.Box(Root, "PracaCentro", center + Vector3.up * 0.22f, new Vector3(16, 0.12f, 16), new Color(0.72f, 0.7f, 0.66f), false);
+    }
+    static void BuildComercialBlock(Vector3 center, System.Random rnd, Color[] palette)
+    {
+        // Lojas baixas coloridas com toldo e letreiro
+        string[] shops = { "LOJA", "CAFE", "MERCADO", "FARMACIA", "PADARIA", "LIVRARIA", "PIZZARIA", "OFICINA" };
+        for (int q = 0; q < 3; q++)
+        {
+            float h = 7f + rnd.Next(0, 5);
+            Vector3 bp = center + new Vector3(-20f + q * 20f, h / 2f, q % 2 == 0 ? -14f : 14f);
+            var b = U.Box(Root, "Loja", bp, new Vector3(17f, h, 20f), Color.white);
+            b.GetComponent<Renderer>().sharedMaterial = U.FacadeMat(palette[rnd.Next(palette.Length)]);
+            U.Box(Root, "TelhadoLoja", bp + Vector3.up * (h / 2f + 0.3f), new Vector3(18f, 0.6f, 21f), new Color(0.5f, 0.35f, 0.3f), false);
+            float front = bp.z < center.z ? -10.4f : 10.4f;
+            var awn = U.Box(Root, "Toldo", bp + new Vector3(0, 3.1f - h / 2f, front), new Vector3(15f, 0.18f, 2.6f),
+                palette[rnd.Next(palette.Length)], false, 0.15f);
+            awn.transform.rotation = Quaternion.Euler(front < 0 ? 18f : -18f, 0, 0);
+            U.Text(Root, shops[rnd.Next(shops.Length)],
+                bp + new Vector3(0, h / 2f - 1.1f, front * 1.01f), 0.11f, Color.white,
+                front < 0 ? Quaternion.Euler(0, 180, 0) : Quaternion.identity);
+        }
+        Tree(center + new Vector3(28, 0, 28)); Tree(center + new Vector3(-28, 0, -28));
+    }
+    static void BuildResidencialBlock(Vector3 center, System.Random rnd, Color[] palette)
+    {
+        // Casinhas com cerca e muitas arvores
+        for (int q = 0; q < 2; q++)
+        {
+            float h = 5.5f + rnd.Next(0, 3);
+            Vector3 bp = center + new Vector3(q == 0 ? -15f : 15f, h / 2f, q == 0 ? 12f : -12f);
+            var b = U.Box(Root, "Casinha", bp, new Vector3(15f, h, 13f), Color.white);
+            b.GetComponent<Renderer>().sharedMaterial = U.FacadeMat(palette[rnd.Next(palette.Length)]);
+            var roof = U.Box(Root, "TelhadoCasa", bp + new Vector3(0, h / 2f + 1.35f, -3.1f), new Vector3(16.5f, 0.35f, 7.4f),
+                new Color(0.62f, 0.32f, 0.22f), false);
+            roof.transform.rotation = Quaternion.Euler(-20f, 0, 0);
+            var roof2 = U.Box(Root, "TelhadoCasa", bp + new Vector3(0, h / 2f + 1.35f, 3.1f), new Vector3(16.5f, 0.35f, 7.4f),
+                new Color(0.68f, 0.36f, 0.25f), false);
+            roof2.transform.rotation = Quaternion.Euler(20f, 0, 0);
+        }
+        // Cerca baixa ao redor do lote
+        Color fence = new Color(0.92f, 0.9f, 0.85f);
+        U.Box(Root, "Cerca", center + new Vector3(0, 0.55f, -29f), new Vector3(58, 1.1f, 0.25f), fence, false);
+        U.Box(Root, "Cerca", center + new Vector3(0, 0.55f, 29f), new Vector3(58, 1.1f, 0.25f), fence, false);
+        U.Box(Root, "Cerca", center + new Vector3(-29f, 0.55f, 0), new Vector3(0.25f, 1.1f, 58), fence, false);
+        U.Box(Root, "Cerca", center + new Vector3(29f, 0.55f, 0), new Vector3(0.25f, 1.1f, 58), fence, false);
+        Tree(center + new Vector3(-26, 0, -24)); Tree(center + new Vector3(26, 0, 24)); Tree(center + new Vector3(0, 0, 26));
+    }
+    static void BuildIndustrialBlock(Vector3 center, System.Random rnd)
+    {
+        // Galpao + chamine + conteineres
+        var wh = U.Box(Root, "Galpao", center + new Vector3(-6f, 4.5f, 8f), new Vector3(38f, 9f, 26f), Color.white);
+        wh.GetComponent<Renderer>().sharedMaterial = U.FacadeMat(new Color(0.62f, 0.6f, 0.58f));
+        U.Box(Root, "TelhadoGalpao", center + new Vector3(-6f, 9.4f, 8f), new Vector3(39f, 0.7f, 27f), new Color(0.4f, 0.42f, 0.46f), false);
+        U.Cyl(Root, "Chamine", center + new Vector3(20f, 11f, 16f), 1.6f, 22f, new Color(0.7f, 0.45f, 0.38f));
+        U.Cyl(Root, "ChamineTopo", center + new Vector3(20f, 22.4f, 16f), 1.85f, 1.2f, new Color(0.35f, 0.33f, 0.34f), false);
+        for (int i = 0; i < 3; i++)
+            U.Sph(Root, "Fumaca", center + new Vector3(20f + i * 1.6f, 24f + i * 1.8f, 16f), 1.5f + i * 0.7f, new Color(0.92f, 0.93f, 0.95f));
+        Color[] cont = { new Color(0.85f,0.35f,0.2f), new Color(0.2f,0.45f,0.85f), new Color(0.25f,0.7f,0.4f), new Color(0.9f,0.65f,0.15f) };
+        for (int i = 0; i < 4; i++)
+        {
+            Vector3 cp = center + new Vector3(-20f + (i % 2) * 14f, 1.4f + (i / 2) * 2.9f, -20f);
+            U.Box(Root, "Conteiner", cp, new Vector3(12f, 2.8f, 5f), cont[rnd.Next(cont.Length)]);
+        }
+        U.Box(Root, "PatioIndustrial", center + new Vector3(14f, 0.2f, -18f), new Vector3(24, 0.1f, 20), new Color(0.5f, 0.5f, 0.52f), false);
+    }
+    static void BuildParqueBlock(Vector3 center, System.Random rnd, int bx, int bz)
+    {
+        // Verde denso, caminhos, lago em alguns quarteiroes, bancos
+        U.Box(Root, "CaminhoParque", center + Vector3.up * 0.2f, new Vector3(60, 0.1f, 4), new Color(0.82f, 0.76f, 0.62f), false);
+        U.Box(Root, "CaminhoParque", center + Vector3.up * 0.21f, new Vector3(4, 0.1f, 60), new Color(0.82f, 0.76f, 0.62f), false);
+        if ((bx + bz) % 2 == 0)
+        {
+            var lake = U.Cyl(Root, "Lago", center + new Vector3(13f, 0.16f, -13f), 11f, 0.22f, new Color(0.3f, 0.65f, 0.95f), false);
+            lake.GetComponent<Renderer>().sharedMaterial = U.Mat(new Color(0.3f, 0.65f, 0.95f), 0.35f);
+        }
+        for (int i = 0; i < 6; i++)
+            Tree(center + new Vector3(rnd.Next(-26, 27), 0, rnd.Next(-26, 27)));
+        for (int i = 0; i < 2; i++)
+            U.Box(Root, "BancoParque", center + new Vector3(-8f + i * 16f, 0.55f, 4f), new Vector3(3.2f, 0.35f, 1f),
+                new Color(0.55f, 0.38f, 0.24f), false);
+        U.Text(Root, "PARQUE", center + new Vector3(0, 3.4f, -29f), 0.13f, new Color(0.15f, 0.45f, 0.2f), Quaternion.Euler(0, 180, 0));
+        U.Text(Root, "PARQUE", center + new Vector3(0, 3.4f, 29f), 0.13f, new Color(0.15f, 0.45f, 0.2f), Quaternion.identity);
+    }
+    static void BuildUniversitarioBlock(Vector3 center, System.Random rnd, Color[] palette)
+    {
+        // Predios de campus + quadra/campo
+        for (int q = 0; q < 2; q++)
+        {
+            float h = 12f + rnd.Next(0, 8);
+            Vector3 bp = center + new Vector3(q == 0 ? -15f : 16f, h / 2f, 14f);
+            var b = U.Box(Root, "Campus", bp, new Vector3(24f, h, 20f), Color.white);
+            b.GetComponent<Renderer>().sharedMaterial =
+                U.FacadeMat(q == 0 ? new Color(0.78f, 0.55f, 0.45f) : new Color(0.7f, 0.62f, 0.9f));
+            U.Box(Root, "TelhadoCampus", bp + Vector3.up * (h / 2f + 0.35f), new Vector3(25f, 0.7f, 21f), new Color(0.42f, 0.3f, 0.36f), false);
+        }
+        U.Text(Root, "UNIVERSIDADE", center + new Vector3(0, 6.5f, 3.6f), 0.13f, Color.white, Quaternion.Euler(0, 180, 0));
+        U.Box(Root, "Quadra", center + new Vector3(0, 0.22f, -18f), new Vector3(34, 0.12f, 18), new Color(0.3f, 0.62f, 0.35f), false);
+        U.Box(Root, "LinhaQuadra", center + new Vector3(0, 0.3f, -18f), new Vector3(0.5f, 0.06f, 18), Color.white, false);
+        Tree(center + new Vector3(-27, 0, -4)); Tree(center + new Vector3(27, 0, -4)); Tree(center + new Vector3(0, 0, 28));
     }
 
     static void Tree(Vector3 p)
@@ -403,35 +674,58 @@ public static class City
         }
         return lightMats[colorIdx, on ? 1 : 0];
     }
-    static Renderer[] LightPole(Vector3 p, float yaw)
+    // Semaforo FLUTUANTE gigante (icone de mapa): ~4 m de altura (tamanho de um
+    // carro), sobre o meio da faixa de quem se aproxima, SEM colisao, com bob
+    // suave e pulso de escala bem pequeno. Um por aproximacao, face p/ o motorista.
+    static Renderer[] FloatLight(Vector3 basePos, float yaw, int node, int approach)
     {
-        var g = new GameObject("Semaforo"); g.transform.SetParent(Root, false);
-        g.transform.position = p; g.transform.rotation = Quaternion.Euler(0, yaw, 0);
-        var lp = U.Cyl(g.transform, "Poste", Vector3.up * 2.2f, 0.1f, 4.4f, new Color(0.2f, 0.2f, 0.22f), false);
-        lp.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-        var lb = U.Box(g.transform, "Caixa", new Vector3(0, 4.6f, 0), new Vector3(0.55f, 1.5f, 0.4f), new Color(0.12f, 0.12f, 0.14f), false);
-        lb.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        var g = new GameObject("SemaforoFlutuante");
+        g.transform.SetParent(Root, false);
+        g.transform.position = basePos;
+        g.transform.rotation = Quaternion.Euler(0, yaw, 0);
+        var box = U.Box(g.transform, "CaixaFlutuante", Vector3.zero,
+            new Vector3(1.5f, FloatLightHeight, 0.7f), new Color(0.1f, 0.1f, 0.13f), false, 0.12f);
+        box.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        // Moldura clara p/ destacar de longe
+        var frame = U.Box(g.transform, "Moldura", new Vector3(0, 0, 0.06f),
+            new Vector3(1.72f, FloatLightHeight + 0.22f, 0.5f), new Color(0.95f, 0.95f, 0.92f), false, 0.25f);
+        frame.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         var r = new Renderer[3];
         for (int i = 0; i < 3; i++)
         {
-            var s = U.Sph(g.transform, "Luz" + i, new Vector3(0, 5.05f - i * 0.45f, -0.24f), 0.17f, Color.white);
-            s.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
-            s.GetComponent<Renderer>().sharedMaterial = LightMat(i, false);
-            r[i] = s.GetComponent<Renderer>();
+            var sph = U.Sph(g.transform, "Luz" + i, new Vector3(0, 1.28f - i * 1.28f, -0.42f), 0.52f, Color.white);
+            sph.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            sph.GetComponent<Renderer>().sharedMaterial = LightMat(i, false);
+            r[i] = sph.GetComponent<Renderer>();
         }
+        // Setinha embaixo indicando a via que ele controla (aponta p/ frente da via)
+        var arrow = U.Box(g.transform, "SetaVia", new Vector3(0, -FloatLightHeight / 2f - 0.55f, -0.2f),
+            new Vector3(0.62f, 0.62f, 0.22f), new Color(1f, 0.85f, 0.25f), false, 0.7f);
+        arrow.transform.localRotation = Quaternion.Euler(0, 0, 45f);
+        arrow.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        FloatLightCount++;
+        FloatLightColliders += g.GetComponentsInChildren<Collider>(true).Length;
+        lightGroups[node][approach] = g.transform;
+        lightBasePos[node][approach] = basePos;
+        lightAppliedState[node][approach] = -1;
+        lightActive[node][approach] = true;
         return r; // [verde, amarelo, vermelho], luzes na face -Z local
     }
-    // 4 postes: um por aproximacao, lado direito de quem chega, antes da faixa,
-    // face das luzes virada para o motorista que se aproxima.
+    // 4 icones flutuantes: um por aproximacao, sobre a faixa da direita de quem
+    // chega, um pouco antes da linha de parada, virados p/ o motorista.
     static void BuildTrafficLights(Vector3 n, int node)
     {
         lightR[node] = new Renderer[4][];
+        lightGroups[node] = new Transform[4];
+        lightBasePos[node] = new Vector3[4];
+        lightAppliedState[node] = new int[4];
+        lightActive[node] = new bool[4];
         float[] yaws = { 0f, 180f, 90f, 270f }; // norte, sul, leste, oeste
         for (int a = 0; a < 4; a++)
         {
             Vector3 dir = ApproachDir[a];
-            Vector3 pos = n - dir * StopLineDist + RightOf(dir) * (RoadW / 2f + 1.8f);
-            lightR[node][a] = LightPole(pos, yaws[a]);
+            Vector3 pos = n - dir * (StopLineDist + 3.5f) + RightOf(dir) * 3.1f + Vector3.up * 4.9f;
+            lightR[node][a] = FloatLight(pos, yaws[a], node, a);
         }
     }
     static void SetLight(Renderer[] r, int state)
@@ -459,11 +753,12 @@ public static class City
     static void BuildStation(Vector3 center, int idx)
     {
         var g = new GameObject("Posto"); g.transform.SetParent(Root, false); g.transform.position = center;
-        U.Box(g.transform, "Patio", Vector3.up * 0.12f, new Vector3(66, 0.24f, 66), new Color(0.62f, 0.63f, 0.66f), false);
+        U.Box(g.transform, "Patio", Vector3.up * 0.12f, new Vector3(62, 0.24f, 62), new Color(0.62f, 0.63f, 0.66f), false);
         var loja = U.Box(g.transform, "LojaPosto", new Vector3(0, 2.6f, 20f), new Vector3(30, 5.2f, 9), Color.white);
         loja.GetComponent<Renderer>().sharedMaterial = U.FacadeMat(new Color(0.95f, 0.6f, 0.3f));
         U.Box(g.transform, "Letreiro", new Vector3(0, 5.7f, 15.3f), new Vector3(22, 1.5f, 0.4f), new Color(0.9f, 0.25f, 0.15f), false, 0.4f);
         U.Text(g.transform, "POSTO GASOLINA", new Vector3(0, 5.7f, 15.0f), 0.13f, Color.white, Quaternion.Euler(0, 180, 0));
+        U.Text(g.transform, "POSTO GASOLINA", new Vector3(0, 5.7f, 15.62f), 0.13f, Color.white, Quaternion.identity);
         U.Box(g.transform, "Cobertura", new Vector3(0, 5.6f, -6f), new Vector3(26, 0.5f, 16), new Color(0.92f, 0.92f, 0.94f), false);
         U.Box(g.transform, "FaixaCob", new Vector3(0, 5.2f, -14.1f), new Vector3(26, 0.7f, 0.3f), new Color(0.9f, 0.25f, 0.15f), false, 0.3f);
         foreach (float px in new[] { -12f, 12f }) foreach (float pz in new[] { -13f, 1f })
@@ -561,7 +856,7 @@ public static class City
     static void BuildCheckpointArches()
     {
         // yaw = direcao de chegada ao checkpoint (banner virado p/ quem chega)
-        float[] yaws = { 0f, 90f, 270f, 90f, 270f, 90f, 270f, 90f };
+        float[] yaws = { 0f, 90f, 90f, 180f, 270f, 0f, 0f, 270f };
         for (int i = 0; i < Checkpoints.Length; i++)
         {
             Arch(Checkpoints[i], yaws[i], "CP " + (i + 1), new Color(0.2f, 0.45f, 0.85f), false);
@@ -579,13 +874,13 @@ public static class City
     {
         // {centro, tamanho} faixas vermelhas ao longo das ruas
         Vector3[,] spots = {
-            { new Vector3(-286.4f,0,-84f), new Vector3(2.6f,0.06f,16f) },
-            { new Vector3(-49.6f,0,84f), new Vector3(2.6f,0.06f,16f) },
-            { new Vector3(84f,0,133.6f), new Vector3(16f,0.06f,2.6f) },
-            { new Vector3(-168f,0,-49.6f), new Vector3(16f,0.06f,2.6f) },
-            { new Vector3(133.6f,0,-168f), new Vector3(2.6f,0.06f,16f) },
-            { new Vector3(0f,0,-286.4f), new Vector3(16f,0.06f,2.6f) },
-            { new Vector3(217.6f,0,84f), new Vector3(2.6f,0.06f,16f) },
+            { new Vector3(-334.4f,0,-114f), new Vector3(2.6f,0.06f,16f) },
+            { new Vector3(-30.4f,0,114f), new Vector3(2.6f,0.06f,16f) },
+            { new Vector3(114f,0,-30.4f), new Vector3(16f,0.06f,2.6f) },
+            { new Vector3(-190f,0,-182.4f), new Vector3(16f,0.06f,2.6f) },
+            { new Vector3(197.6f,0,114f), new Vector3(2.6f,0.06f,16f) },
+            { new Vector3(0f,0,-334.4f), new Vector3(16f,0.06f,2.6f) },
+            { new Vector3(273.6f,0,38f), new Vector3(2.6f,0.06f,16f) },
         };
         for (int i = 0; i < spots.GetLength(0); i++)
         {
@@ -655,10 +950,12 @@ public static class City
         for (int i = types.Count - 1; i > 0; i--)
         { int j = rnd.Next(i + 1); string t = types[i]; types[i] = types[j]; types[j] = t; }
 
+        var usedEdges = new HashSet<string>(); // novidade: nao repetir ruas entre trechos
         for (int leg = 0; leg < legs.Count - 1; leg++)
         {
             Vector3 from = legs[leg], to = legs[leg + 1];
-            var path = Route(from, to); // rota otima atual (ja com bloqueios anteriores)
+            var path = Route(from, to, 0f, null, usedEdges); // rota do circuito (novidade + bloqueios)
+            AddPathEdges(path, usedEdges);
             // Arestas candidatas: miolo do trecho (fora das pontas = CP/largada/chegada)
             var cand = new List<int[]>();
             for (int k = 0; k + 1 < path.Count; k++)
@@ -700,6 +997,7 @@ public static class City
                     type = "chicane"; // vira chicane no mesmo slot (nao bloqueia)
                 }
             }
+            EventCenters.Add(new EventCenter { Mid = midE, Type = type, StreetNS = streetIsNS, NodeA = na, NodeB = nb });
             EventSlots.Add(legNames[leg] + ": " + type + " na aresta " + na + "-" + nb +
                 " em (" + Mathf.RoundToInt(midE.x) + "," + Mathf.RoundToInt(midE.z) + ")" +
                 (type == "chicane" ? " (reduz/slalom)" : " (bloqueia, GPS desvia)"));
@@ -717,14 +1015,9 @@ public static class City
             }
             else if (type == "manifestacao")
             {
+                // Multidao animada (com cartazes) e criada em Peds.Build a partir
+                // de EventCenters, junto com os pedestres dos demais bloqueios.
                 Barrier(midE, streetIsNS);
-                for (int i = 0; i < 12; i++)
-                {
-                    Vector3 p = midE + new Vector3(rnd.Next(-6, 7), 0, rnd.Next(-6, 7));
-                    Peds.BuildPerson(Root, p, new Color((float)rnd.NextDouble(), (float)rnd.NextDouble(), (float)rnd.NextDouble()),
-                        new Color(0.25f, 0.25f, 0.4f), rnd.NextDouble() * 360.0);
-                    U.Box(Root, "Cartaz", p + Vector3.up * 2.5f, new Vector3(1.1f, 0.8f, 0.06f), Color.white, false);
-                }
                 EventNames.Add("Manifestacao em " + legNames[leg]);
             }
             else if (type == "bueiro")
@@ -749,21 +1042,45 @@ public static class City
         }
     }
 
-    public static void Tick()
+    // focus = posicao do jogador: semaforos flutuantes so renderizam/animam
+    // perto dele (culling), com bob suave e pulso de escala de icone de mapa.
+    public static void Tick(Vector3 focus)
     {
-        int phase = (int)(Time.time * 2f);
-        if (phase != lastPhase && lightR != null)
+        if (lightGroups != null)
         {
-            lastPhase = phase;
+            int phase = (int)(Time.time * 2f);
+            bool phaseChanged = phase != lastPhase;
+            if (phaseChanged) lastPhase = phase;
             for (int n = 0; n < N * N; n++)
             {
-                if (lightR[n] == null) continue;
-                int ns = LightState(n, true), ew = LightState(n, false);
-                SetLight(lightR[n][0], ns); SetLight(lightR[n][1], ns);
-                SetLight(lightR[n][2], ew); SetLight(lightR[n][3], ew);
+                if (lightGroups[n] == null) continue;
+                Vector3 np = NodePos(n);
+                bool near = Vector3.Distance(new Vector3(focus.x, 0, focus.z), np) < 195f;
+                for (int a = 0; a < 4; a++)
+                {
+                    var grp = lightGroups[n][a];
+                    if (grp == null) continue;
+                    if (near != lightActive[n][a])
+                    {
+                        lightActive[n][a] = near;
+                        grp.gameObject.SetActive(near);
+                        lightAppliedState[n][a] = -1; // reaplica a cor ao reaparecer
+                    }
+                    if (!near) continue;
+                    int state = LightStateForApproach(n, a);
+                    if (phaseChanged || lightAppliedState[n][a] != state)
+                    {
+                        lightAppliedState[n][a] = state;
+                        SetLight(lightR[n][a], state);
+                    }
+                    float ph = Time.time * 1.7f + (n % 7) * 0.9f + a * 1.57f;
+                    grp.position = lightBasePos[n][a] + Vector3.up * (Mathf.Sin(ph) * 0.28f);
+                    float pulse = 1f + Mathf.Sin(ph * 1.35f) * 0.04f;
+                    grp.localScale = Vector3.one * pulse;
+                }
             }
         }
-        foreach (var c in clouds) { c.position += Vector3.right * Time.deltaTime * 1.4f; if (c.position.x > 560f) c.position = new Vector3(-560f, c.position.y, c.position.z); }
+        foreach (var c in clouds) { c.position += Vector3.right * Time.deltaTime * 1.4f; if (c.position.x > 640f) c.position = new Vector3(-640f, c.position.y, c.position.z); }
         foreach (var j in jets)
         {
             float s = 1f + Mathf.Sin(Time.time * 9f) * 0.18f;

@@ -10,11 +10,12 @@ public enum FuelPhase { None, ToStation, Parking, DriverOut, Refueling, DriverBa
 public class Car : MonoBehaviour
 {
     public const float PlayerMaxSpeed = 20.5f;      // 74 km/h
-    public const float FuelPerMeter = 0.034f;       // tanque 100 = ~2.941 m (~55% da rota V3 c/ desvios)
+    public const float FuelPerMeter = 0.034f;       // tanque 100 = ~2.941 m (~55% da rota V4 c/ desvios)
     public string DriverName = "Voce";
     public Color DriverColor = Color.blue;
     public bool IsPlayer, IsBot, IsTraffic, IsAmbulance;
     public int Points = 1000;
+    public int Gains, Fines; // extrato: total ganho x total de multas
     public float Speed;
     public float Fuel = 100f;
     public bool Finished; public float FinishTime;
@@ -117,17 +118,23 @@ public class Car : MonoBehaviour
         return g;
     }
 
-    // Rota do circuito a partir da posicao atual, passando pelos checkpoints restantes.
+    // Rota do circuito a partir da posicao atual, passando pelos checkpoints
+    // restantes, com bonus de novidade (evita repetir ruas entre trechos) e
+    // fuga de congestionamento. Bots usam jitter p/ variar entre si.
     public void BuildCircuitRoute(float jitter = 0f)
     {
         Route = new List<Vector3>();
         Vector3 from = transform.position;
+        var used = new HashSet<string>();
         for (int i = CheckpointIndex; i < City.Checkpoints.Length; i++)
         {
-            Route.AddRange(City.Route(from, City.Checkpoints[i], jitter, rnd));
+            var leg = City.Route(from, City.Checkpoints[i], jitter, rnd, used);
+            City.AddPathEdges(leg, used);
+            Route.AddRange(leg);
             from = City.Checkpoints[i];
         }
-        Route.AddRange(City.Route(from, City.FinishPos, jitter, rnd));
+        var last = City.Route(from, City.FinishPos, jitter, rnd, used);
+        Route.AddRange(last);
         PruneBehindWaypoints();
         WpIndex = 0;
     }
@@ -176,7 +183,7 @@ public class Car : MonoBehaviour
             int node, approach;
             if (City.CrossedStopLine(prevPos, transform.position, Forward, Speed, out node, out approach) &&
                 City.LightStateForApproach(node, approach) == 2)
-                Game.BotScore(this, -80, "furou o sinal vermelho");
+                Game.BotScore(this, -50, "furou o sinal vermelho");
         }
         prevPos = transform.position;
     }
@@ -348,7 +355,8 @@ public class Car : MonoBehaviour
                 {
                     Speed = 0f; Phase = FuelPhase.None;
                     RefuelCyclesCompleted++;
-                    BuildCircuitRoute(IsBot ? 55f : 0f);
+                    Game.Award(this, Game.ScoreRefuel); // recompensa por abastecer
+                    BuildCircuitRoute(IsBot ? 38f : 0f);
                     Game.BotFeed(DriverName + " abasteceu (tanque cheio) e voltou p/ corrida");
                 }
                 break;
@@ -415,6 +423,9 @@ public class Car : MonoBehaviour
 
         float targetSpeed = CruiseSpeed;
         if (inChicane) targetSpeed = Mathf.Min(targetSpeed, 6.5f);
+        // Transito intenso: NPC anda bem devagar e forma fila; corredor tambem sente.
+        if (City.InCongestion(transform.position))
+            targetSpeed = Mathf.Min(targetSpeed, IsTraffic ? 6.2f : 12.5f);
         if (IsRacer) // IA respeita o limite da via (+15%, dentro da margem de 20%)
             targetSpeed = Mathf.Min(targetSpeed, City.SpeedLimitAt(transform.position) * 1.18f / 3.6f);
         if (Mathf.Abs(diff) > 35f) targetSpeed = 7f;
@@ -448,7 +459,7 @@ public class Car : MonoBehaviour
                         !lightStopScored.Contains(key))
                     {
                         lightStopScored.Add(key);
-                        Game.BotScore(this, 30, "parou no sinal vermelho");
+                        Game.BotScore(this, Game.ScoreStopRed, "parou no sinal vermelho");
                     }
                 }
                 if (obey)
@@ -494,8 +505,9 @@ public class Car : MonoBehaviour
         if (node == lastNodeScored) return;
         lastNodeScored = node;
         double roll = rnd.NextDouble();
-        if (roll < 0.08) Game.BotScore(this, -60, "excesso de velocidade");
-        else if (roll < 0.20) Game.BotScore(this, 50, "deu passagem ao pedestre");
+        if (roll < 0.06) Game.BotScore(this, -35, "excesso de velocidade");
+        else if (roll < 0.11) Game.BotScore(this, Game.ScoreYield, "deu passagem ao pedestre");
+        else if (roll < 0.15) Game.BotScore(this, Game.ScoreCleanStreak, "trecho limpo, direcao exemplar");
     }
 
     // Ambulancia segue a ROTA PELAS RUAS (waypoints do grafo) ate o alvo final;

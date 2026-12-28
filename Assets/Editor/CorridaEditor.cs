@@ -5,7 +5,7 @@ using System.IO;
 using System.Reflection;
 
 // Pipeline batchmode: screenshots em edit-mode, screenshot em PlayMode e build Windows.
-// Unity -batchmode -quit -executeMethod CorridaEditor.CaptureEdit -shotMode city|accident|light|checkpoint|ambulance
+// Unity -batchmode -quit -executeMethod CorridaEditor.CaptureEdit -shotMode city|accident|light|checkpoint|ambulance|centro|parque|comercial|onfoot
 // Unity -batchmode -quit -executeMethod CorridaEditor.BuildWindows
 public static class CorridaEditor
 {
@@ -108,7 +108,7 @@ public static class CorridaEditor
             if (args[i] == "-shotMode") shotMode = args[i + 1];
         var game = BootEditScene();
         Camera cam = Camera.main;
-        City.Tick(); City.SetStartSignal(0);
+        City.Tick(Game.Player.transform.position); City.SetStartSignal(0);
         if (shotMode == "accident")
         {
             game.SetupAccidentShot();
@@ -127,21 +127,27 @@ public static class CorridaEditor
         }
         else if (shotMode == "light")
         {
-            // Aproximacao norte do cruzamento (-42,-42): poste do jogador a direita,
-            // antes da faixa, verde virado p/ ele; transversal vermelha.
-            Game.Player.transform.position = new Vector3(-38.9f, 0.4f, -68f);
+            // Aproximacao norte do cruzamento (-38,-38): semaforo FLUTUANTE gigante
+            // sobre a faixa do jogador, verde virado p/ ele; transversal vermelha.
+            Game.Player.transform.position = new Vector3(-34.9f, 0.4f, -72f);
             Game.Player.transform.rotation = Quaternion.identity;
-            cam.transform.position = new Vector3(-38.9f, 5.2f, -82f);
-            cam.transform.LookAt(new Vector3(-43f, 1.8f, -36f));
+            City.Tick(Game.Player.transform.position);
+            cam.transform.position = new Vector3(-34.9f, 5.6f, -88f);
+            cam.transform.LookAt(new Vector3(-36f, 3.2f, -40f));
         }
-        else // city: vista da cidade maior a partir de uma avenida
+        else if (shotMode == "centro" || shotMode == "parque" || shotMode == "comercial")
         {
-            Game.Player.transform.position = new Vector3(45.1f, 0.4f, -120f);
+            game.SetupDistrictShot(shotMode);
+        }
+        else // city: vista da cidade maior a partir da avenida do Centro
+        {
+            Game.Player.transform.position = new Vector3(41.1f, 0.4f, -120f);
             Game.Player.transform.rotation = Quaternion.identity;
-            Game.Bots[0].transform.position = new Vector3(38.9f, 0.4f, -60f);
+            Game.Bots[0].transform.position = new Vector3(34.9f, 0.4f, -60f);
             Game.Bots[0].transform.rotation = Quaternion.Euler(0, 180f, 0);
-            cam.transform.position = new Vector3(42f, 20f, -168f);
-            cam.transform.LookAt(new Vector3(44f, 2f, -30f));
+            City.Tick(Game.Player.transform.position);
+            cam.transform.position = new Vector3(38f, 24f, -190f);
+            cam.transform.LookAt(new Vector3(42f, 4f, -10f));
         }
         RenderShot(cam, shotMode);
     }

@@ -1,16 +1,21 @@
-CORRIDA DE TRANSITO SIMULADOR - V3
+CORRIDA DE TRANSITO SIMULADOR - V4
 ==================================
 Nao vence quem chega primeiro: vence quem chega com MAIS PONTOS
 respeitando as leis de transito!
 
-Cidade MAIOR (8x8 cruzamentos) e circuito desencontrado com
-8 CHECKPOINTS pequenos e atravessaveis (arcos discretos nas
-calcadas, sem colisor: passar por eles nunca bate em nada).
-Obstaculos estrategicos no meio das retas: rua interditada,
-manifestacao, bueiro explodindo, acidente de NPCs e obra com
-CHICANE de cones (reduza e faca slalom!). Rota de ~4,8-5,3 km
-com os desvios: mesmo flat-out leva ~4 minutos; obedecendo as
-leis, a corrida dura varios minutos. Todo mundo abastece!
+Cidade MAIOR (10x10 cruzamentos) com 6 DISTRITOS: Centro (torres
+de vidro), Comercial (lojas e toldos), Residencial (casinhas),
+Industrial (galpoes e conteineres), Parque (lago e verde) e
+Universitario (campus e quadra). O circuito de 8 CHECKPOINTS
+passeia pelos distritos quase sem repetir ruas - o GPS prefere
+rua nova quando recalcula!
+
+SEMAFOROS FLUTUANTES gigantes (tamanho de um carro!) sobre a
+pista, sem colisao, balancando como icone de mapa: da pra ver
+de longe qual e o seu sinal. Transito INTENSO no Centro e na
+Av. Comercial: manchas laranja no minimapa mostram onde esta
+congestionado. Nos bloqueios tem MULTIDAO nas calcadas: cortar
+pela calcada e arriscado, lento e ainda da multa!
 
 COMO JOGAR
 ----------
@@ -51,22 +56,24 @@ qualquer controle, sem adivinhar eixo!
 No puzzle de abastecimento: A/X confirma o marcador,
 B/Circulo ou Esc cancela e sai sem travar.
 
-MAPA E BUSSOLA: o minimapa desenha a ROTA do GPS (azul, ou
-laranja p/ posto), sua seta gira com o rumo, checkpoints
-numerados e rosa dos ventos (N p/ cima). O HUD mostra seu
-rumo geografico (N, NE, L, SE, S, SO, O, NO).
+MAPA E BUSSOLA: o minimapa mostra os DISTRITOS coloridos com
+nomes, a ROTA do GPS (azul, ou laranja p/ posto), checkpoints
+numerados, rosa dos ventos (N p/ cima) e as manchas laranja
+de TRANSITO INTENSO. O HUD mostra seu rumo (N, NE, L, SE...).
 
-REGRAS (comeca com 1000 pontos)
--------------------------------
-Checkpoint +25 | parar no vermelho +30 | dar passagem +50
-Chegar +200 + bonus de tempo | pedir desculpas +25
-Multas: velocidade acima do limite+20% -60 | furar o vermelho
-da SUA pista -80 | acidente -70 | atropelar -200 (ambulancia
-vem pelas ruas, socorrista recolhe o pedestre e voce segue)
-Estacionar em lugar proibido -50 | queimar a largada -100
+PONTUACAO NOVA - RECOMPENSA MAIOR (comeca com 1000 pontos)
+----------------------------------------------------------
+Checkpoint +100 | parar no vermelho +60 | dar passagem +100
+Abastecer +50 | 600 m sem infracao +75 (direcao exemplar!)
+Chegar +500 + bonus de tempo | pedir desculpas +75
+Multas leves: velocidade -35 | furar o vermelho da SUA pista
+-50 | calcada -30 | acidente -50 | proibido estacionar -30
+Atropelar continua pesado: -300 (ambulancia vem pelas ruas,
+socorrista recolhe o pedestre e voce segue). No fim, a tela
+mostra seu EXTRATO: ganhos x multas.
 
 GASOLINA: o tanque dura ~metade do circuito. Pare num POSTO
-(6 na cidade, laranja no minimapa, G/LB mostra a rota),
+(7 na cidade, laranja no minimapa, G/LB mostra a rota),
 estacione na vaga amarela, desca (F/B), va ate a bomba,
 aperte E/A e pare o marcador na zona VERDE. Os rivais tambem
 abastecem de verdade: desviam, descem e vao a bomba!
