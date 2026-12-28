@@ -70,21 +70,26 @@ public static class U
     }
     // Textura de fachada com janelas (gerada por codigo).
     static Texture2D facade;
+    static Dictionary<string, Material> facadeMats = new Dictionary<string, Material>();
     public static Material FacadeMat(Color tint)
     {
+        string fk = tint.r + "," + tint.g + "," + tint.b;
+        Material cached;
+        if (facadeMats.TryGetValue(fk, out cached)) return cached;
         if (facade == null)
         {
             facade = new Texture2D(128, 256);
             for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++)
             {
-                bool win = (x % 32 >= 6 && x % 32 <= 24) && (y % 32 >= 8 && y % 32 <= 24);
-                bool lit = win && ((x / 32 + y / 32 * 3) % 5 == 0);
+                bool win = (x % 16 >= 3 && x % 16 <= 12) && (y % 16 >= 4 && y % 16 <= 12);
+                bool lit = win && ((x / 16 + y / 16 * 3) % 5 == 0);
                 facade.SetPixel(x, y, lit ? new Color(1f, 0.85f, 0.45f) : win ? new Color(0.16f, 0.24f, 0.34f) : Color.white);
             }
             facade.Apply();
         }
         var m = BaseMat();
         m.mainTexture = facade; m.color = tint; m.SetFloat("_Glossiness", 0.1f);
+        facadeMats[fk] = m;
         return m;
     }
     public static AudioClip Tone(float freq, float dur, float vol = 0.5f, float freq2 = 0f, bool noise = false)

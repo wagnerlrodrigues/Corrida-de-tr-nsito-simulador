@@ -2,35 +2,57 @@ using UnityEngine;
 using System.Collections.Generic;
 
 // Carros: jogador (arcade), 3 bots rivais, trafego NPC e ambulancia.
+// TODOS os corredores (jogador + bots) consomem gasolina na mesma regra e
+// abastecem de verdade: desvia p/ o posto, estaciona, motorista desce,
+// anda ate a bomba, abastece, volta ao carro e retoma o circuito.
+public enum FuelPhase { None, ToStation, Parking, DriverOut, Refueling, DriverBack, Exiting }
+
 public class Car : MonoBehaviour
 {
+    public const float PlayerMaxSpeed = 20.5f;      // 74 km/h
+    public const float FuelPerMeter = 0.044f;       // tanque 100 = ~2.273 m (~56% da rota)
     public string DriverName = "Voce";
+    public Color DriverColor = Color.blue;
     public bool IsPlayer, IsBot, IsTraffic, IsAmbulance;
     public int Points = 1000;
-    public float Speed;              // m/s (com sinal)
-    public float Fuel = 100f;        // so o jogador consome de verdade
+    public float Speed;
+    public float Fuel = 100f;
     public bool Finished; public float FinishTime;
-    public bool Frozen;              // evento (discussao/ambulancia)
+    public bool Frozen;
     public float SteerVisual;
     public List<Vector3> Route = new List<Vector3>();
     public int WpIndex;
-    public float CruiseSpeed = 12f;  // bots/trafego
-    public float Compliance = 0.85f; // chance de respeitar sinal
-    public bool Refueled; public float RefuelTimer;
+    public int CheckpointIndex;                     // proximo checkpoint (7 = chegada)
+    public float CruiseSpeed = 12f;
+    public float Compliance = 0.85f;
     public Vector3 AmbTarget; public bool AmbArrived;
+    // Abastecimento
+    public FuelPhase Phase = FuelPhase.None;
+    public Station FuelStation;
+    public PersonRig DriverRig;
+    public int RefuelCyclesCompleted;
+    public float FuelBeforeRefuel;
+    float phaseTimer; Vector3 parkFrom; float parkYawFrom; float fuelCheckTimer;
+    float stuckTimer; float laneFlipTimer;
     Rigidbody rb;
     List<Transform> wheels = new List<Transform>();
     List<Transform> frontPivots = new List<Transform>();
-    int lastNodeScored = -1;
+    Vector3 prevPos;
     float crashCooldown;
     System.Random rnd;
+    HashSet<int> lightObeyDecided = new HashSet<int>();
+    HashSet<int> lightObeyYes = new HashSet<int>();
+    HashSet<int> lightStopScored = new HashSet<int>();
+    int lastNodeScored = -1;
 
     public float Kmh { get { return Mathf.Abs(Speed) * 3.6f; } }
     public Vector3 Forward { get { return transform.forward; } }
+    public bool IsRacer { get { return IsPlayer || IsBot; } }
 
     public void Init(bool player, bool bot, bool traffic, string name, Color color, bool ambulance = false)
     {
-        IsPlayer = player; IsBot = bot; IsTraffic = traffic; IsAmbulance = ambulance; DriverName = name;
+        IsPlayer = player; IsBot = bot; IsTraffic = traffic; IsAmbulance = ambulance;
+        DriverName = name; DriverColor = color;
         rnd = new System.Random(name.GetHashCode() & 0x7fffffff);
         var visual = BuildCarVisual(transform, color, player || ambulance);
         foreach (var t in visual.GetComponentsInChildren<Transform>())
@@ -44,6 +66,7 @@ public class Car : MonoBehaviour
         rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
         var col = gameObject.AddComponent<BoxCollider>();
         col.size = new Vector3(1.9f, 1.1f, 4.3f); col.center = new Vector3(0, 0.65f, 0);
+        prevPos = transform.position;
         if (ambulance)
         {
             U.Box(transform, "Cruz1", new Vector3(0, 1.45f, -0.2f), new Vector3(0.9f, 0.12f, 0.3f), new Color(0.9f, 0.1f, 0.1f), false, 0.3f);
@@ -76,7 +99,6 @@ public class Car : MonoBehaviour
             foreach (float sx in new[] { -0.7f, 0.7f })
                 U.Box(g.transform, "SuporteAero", new Vector3(sx, 0.95f, -2.05f), new Vector3(0.1f, 0.45f, 0.1f), dark, false);
         }
-        // Rodas com pivo de direcao na frente
         foreach (float sx in new[] { -0.92f, 0.92f }) foreach (float sz in new[] { 1.42f, -1.42f })
         {
             var pivot = new GameObject(sz > 0 ? "PivoD" : "PivoT").transform;
@@ -89,28 +111,68 @@ public class Car : MonoBehaviour
         return g;
     }
 
+    // Rota do circuito a partir da posicao atual, passando pelos checkpoints restantes.
+    public void BuildCircuitRoute(float jitter = 0f)
+    {
+        Route = new List<Vector3>();
+        Vector3 from = transform.position;
+        for (int i = CheckpointIndex; i < City.Checkpoints.Length; i++)
+        {
+            Route.AddRange(City.Route(from, City.Checkpoints[i], jitter, rnd));
+            from = City.Checkpoints[i];
+        }
+        Route.AddRange(City.Route(from, City.FinishPos, jitter, rnd));
+        PruneBehindWaypoints();
+        WpIndex = 0;
+    }
+    void PruneBehindWaypoints()
+    {
+        while (Route.Count > 1 &&
+               Vector3.Dot(Route[0] - transform.position, Forward) < -2f &&
+               Vector3.Dot(Route[1] - transform.position, Forward) > 0f)
+            Route.RemoveAt(0);
+    }
+    public float RemainingDistance()
+    {
+        Vector3 target = CheckpointIndex < City.Checkpoints.Length
+            ? City.Checkpoints[CheckpointIndex] : City.FinishPos;
+        return City.Manhattan(transform.position, target) + City.RemainingFromCheckpoint(CheckpointIndex);
+    }
+
     void FixedUpdate()
     {
         if (rb == null) return;
         crashCooldown -= Time.fixedDeltaTime;
         float dt = Time.fixedDeltaTime;
-        if (Frozen || Game.State == GameState.Menu || Game.State == GameState.Paused || Game.State == GameState.Finished || (Game.State == GameState.Countdown && !IsPlayer))
+        bool raceRunning = Game.State == GameState.Racing || Game.State == GameState.Dialogue || Game.State == GameState.FuelGame;
+        if (Frozen || Game.State == GameState.Menu || Game.State == GameState.Paused ||
+            (Game.State == GameState.Finished && Game.TestMode == null) ||
+            (Game.State == GameState.Countdown && !IsPlayer))
         {
             Speed = Mathf.MoveTowards(Speed, 0f, 18f * dt);
         }
         else if (IsPlayer && Game.AutoDrive && Game.RaceStarted) DriveAI(dt);
         else if (IsPlayer) DrivePlayer(dt);
         else if (IsAmbulance) DriveAmbulance(dt);
-        else DriveAI(dt);
+        else if (raceRunning || Game.State == GameState.Countdown) DriveAI(dt);
+        else Speed = Mathf.MoveTowards(Speed, 0f, 18f * dt);
 
-        // Fisica arcade: velocidade na direcao do carro + gravidade do rigidbody
         Vector3 v = transform.forward * Speed;
         rb.velocity = new Vector3(v.x, rb.velocity.y, v.z);
         rb.angularVelocity = Vector3.zero;
         if (transform.position.y < -2f) { transform.position = new Vector3(transform.position.x, 1f, transform.position.z); Speed = 0f; }
-        // Rodas giram e viram
         foreach (var w in wheels) w.Rotate(Vector3.right, Speed * dt * 140f, Space.Self);
         foreach (var p in frontPivots) p.localRotation = Quaternion.Euler(0, SteerVisual * 28f, 0);
+
+        // Bot que fura o vermelho da PROPRIA aproximacao perde pontos (regra real, nao sorteio)
+        if (IsBot && Game.RaceStarted && Phase == FuelPhase.None)
+        {
+            int node, approach;
+            if (City.CrossedStopLine(prevPos, transform.position, Forward, Speed, out node, out approach) &&
+                City.LightStateForApproach(node, approach) == 2)
+                Game.BotScore(this, -80, "furou o sinal vermelho");
+        }
+        prevPos = transform.position;
     }
 
     void DrivePlayer(float dt)
@@ -130,32 +192,172 @@ public class Car : MonoBehaviour
         }
         SteerVisual = Mathf.Lerp(SteerVisual, steer, dt * 8f);
         bool handbrake = canDrive && Input.GetKey(KeyCode.Space);
-        if (Fuel <= 0f && throttle > 0f) throttle = 0f; // sem gasolina nao anda
-        float maxF = 27f, maxR = -8f; // ~97 km/h
-        if (throttle > 0f) Speed += (Speed < 0f ? 22f : 11f) * throttle * dt;
-        else if (throttle < 0f) Speed += (Speed > 0.5f ? -20f : -7f) * dt;
+        if (Fuel <= 0f && throttle > 0f) throttle = 0f;
+        if (throttle > 0f) Speed += (Speed < 0f ? 20f : 10.5f) * throttle * dt;
+        else if (throttle < 0f) Speed += (Speed > 0.5f ? -19f : -7f) * dt;
         else Speed = Mathf.MoveTowards(Speed, 0f, 2.2f * dt);
         if (handbrake) Speed = Mathf.MoveTowards(Speed, 0f, 16f * dt);
-        Speed = Mathf.Clamp(Speed, maxR, maxF);
-        // Direcao proporcional a velocidade (mais estavel em alta)
-        float turn = steer * Mathf.Clamp(Mathf.Abs(Speed) / 9f, 0f, 1f) * (handbrake ? 95f : 62f);
+        Speed = Mathf.Clamp(Speed, -8f, PlayerMaxSpeed);
+        float turn = steer * Mathf.Clamp(Mathf.Abs(Speed) / 9f, 0f, 1f) * (handbrake ? 92f : 60f);
         if (Mathf.Abs(Speed) > 0.2f)
             transform.rotation = Quaternion.Euler(0, transform.eulerAngles.y + turn * dt * Mathf.Sign(Speed), 0);
-        // Consumo: tanque dura ~55% da rota sugerida (~352 m) -> ~0.52/m em movimento
-        if (Mathf.Abs(Speed) > 0.5f) Fuel = Mathf.Max(0f, Fuel - Mathf.Abs(Speed) * dt * 0.52f);
+        ConsumeFuel(dt);
+    }
+    void ConsumeFuel(float dt)
+    {
+        if (Mathf.Abs(Speed) > 0.5f)
+            Fuel = Mathf.Max(0f, Fuel - Mathf.Abs(Speed) * dt * FuelPerMeter);
+    }
+
+    // ---------- Abastecimento (bots e jogador em autodrive) ----------
+    public Station NearestStation(out float distApprox)
+    {
+        Station best = null; distApprox = 1e9f;
+        foreach (var st in City.Stations)
+        {
+            float d = City.Manhattan(transform.position, st.EntrancePos) + 34f;
+            // Evita fila: posto ja alvo de outro corredor fica "longe"
+            foreach (var other in Game.AllCars)
+                if (other != this && other.IsRacer && other.Phase != FuelPhase.None && other.FuelStation == st)
+                    d += 320f;
+            if (d < distApprox) { distApprox = d; best = st; }
+        }
+        return best;
+    }
+    void MaybeStartRefuel(float dt)
+    {
+        if (!IsRacer || Finished || Phase != FuelPhase.None || !Game.RaceStarted) return;
+        if (IsPlayer && !Game.AutoDrive) return; // jogador manual abastece por conta propria
+        fuelCheckTimer -= dt;
+        if (fuelCheckTimer > 0f) return;
+        fuelCheckTimer = 1f;
+        // Se da p/ terminar com o que tem, nao para.
+        if (RemainingDistance() * FuelPerMeter < Fuel - 5f) return;
+        float distStation;
+        Station st = NearestStation(out distStation);
+        float rangeLeft = Fuel / FuelPerMeter;
+        if (Fuel < 11f || rangeLeft < distStation + 110f) StartRefuel(st);
+    }
+    public void StartRefuel(Station st)
+    {
+        if (st == null || Phase != FuelPhase.None) return;
+        FuelStation = st;
+        FuelBeforeRefuel = Fuel;
+        Phase = FuelPhase.ToStation;
+        Route = City.Route(transform.position, st.EntrancePos);
+        Route.Add(st.EntrancePos);
+        Route.Add(st.ParkPos);
+        PruneBehindWaypoints();
+        WpIndex = 0;
+        Game.BotFeed(DriverName + " indo abastecer (" + st.Name + ", tanque " + Mathf.RoundToInt(Fuel) + "%)");
+    }
+    PersonRig EnsureDriverRig()
+    {
+        if (DriverRig == null)
+        {
+            DriverRig = Peds.BuildPerson(City.Root, transform.position + transform.right * 1.8f,
+                DriverColor, new Color(0.2f, 0.2f, 0.35f), transform.eulerAngles.y);
+            DriverRig.IsDriver = true;
+        }
+        return DriverRig;
+    }
+    // Anda com o motorista ate o alvo; true quando chegou.
+    bool WalkDriverTo(Vector3 target, float dt)
+    {
+        var rig = EnsureDriverRig();
+        Vector3 to = target - rig.Go.transform.position; to.y = 0;
+        if (to.magnitude < 0.45f) { Peds.AnimateRig(rig, 0f, dt); return true; }
+        rig.Go.transform.position += to.normalized * 2.6f * dt;
+        rig.Go.transform.rotation = Quaternion.Euler(0, Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg, 0);
+        Peds.AnimateRig(rig, 1.3f, dt);
+        return false;
+    }
+    void DriveFuelPhase(float dt)
+    {
+        var st = FuelStation;
+        switch (Phase)
+        {
+            case FuelPhase.ToStation:
+                ConsumeFuel(dt);
+                FollowRoute(dt, true);
+                // Watchdog: travado em fila/sem gasolina perto da vaga -> manobra direto
+                if (Mathf.Abs(Speed) < 0.6f) phaseTimer += dt; else phaseTimer = 0f;
+                if (WpIndex >= Route.Count ||
+                    Vector3.Distance(transform.position, st.ParkPos) < 7f ||
+                    (phaseTimer > 7f && Vector3.Distance(transform.position, st.ParkPos) < 48f))
+                {
+                    Phase = FuelPhase.Parking; phaseTimer = 0f;
+                    parkFrom = transform.position; parkYawFrom = transform.eulerAngles.y;
+                }
+                break;
+            case FuelPhase.Parking:
+                // Manobra final de estacionamento na vaga (alinhado p/ norte, bomba ao lado)
+                Speed = 0f; phaseTimer += dt;
+                float k = Mathf.Clamp01(phaseTimer / 0.7f);
+                transform.position = Vector3.Lerp(parkFrom, new Vector3(st.ParkPos.x, transform.position.y, st.ParkPos.z), k);
+                transform.rotation = Quaternion.Euler(0, Mathf.LerpAngle(parkYawFrom, 0f, k), 0);
+                if (k >= 1f)
+                {
+                    Phase = FuelPhase.DriverOut;
+                    var rig = EnsureDriverRig();
+                    rig.Go.SetActive(true); rig.Gone = false; rig.Fallen = false;
+                    rig.Go.transform.position = transform.position + Vector3.right * 1.8f;
+                    rig.Go.transform.position = new Vector3(rig.Go.transform.position.x, 0f, rig.Go.transform.position.z);
+                    Game.BotFeed(DriverName + " desceu p/ abastecer");
+                }
+                break;
+            case FuelPhase.DriverOut:
+                Speed = 0f;
+                if (WalkDriverTo(new Vector3(st.PumpPos.x - 0.9f, 0f, st.PumpPos.z), dt))
+                { Phase = FuelPhase.Refueling; phaseTimer = 0f; }
+                break;
+            case FuelPhase.Refueling:
+                Speed = 0f; phaseTimer += dt;
+                var rig2 = EnsureDriverRig();
+                rig2.Go.transform.rotation = Quaternion.Euler(0, 90f, 0); // virado p/ bomba
+                rig2.ArmR.localRotation = Quaternion.Euler(-70f + Mathf.Sin(Time.time * 3f) * 8f, 0, -10f);
+                Fuel = Mathf.Min(100f, Fuel + dt * (100f / 3.5f));
+                if (phaseTimer >= 3.5f) { Fuel = 100f; Phase = FuelPhase.DriverBack; }
+                break;
+            case FuelPhase.DriverBack:
+                Speed = 0f;
+                if (WalkDriverTo(transform.position + Vector3.right * 1.8f, dt))
+                {
+                    EnsureDriverRig().Go.SetActive(false);
+                    Phase = FuelPhase.Exiting; phaseTimer = 0f;
+                }
+                break;
+            case FuelPhase.Exiting:
+                // Sai de re ate a rua ao sul do posto e retoma o circuito
+                transform.rotation = Quaternion.Euler(0, 0, 0);
+                Speed = -4.5f;
+                ConsumeFuel(dt);
+                phaseTimer += dt;
+                if (phaseTimer > 14f) // watchdog: bloqueado na saida
+                    transform.position = new Vector3(st.EntrancePos.x, transform.position.y, st.EntrancePos.z + 3f);
+                if (transform.position.z < st.EntrancePos.z + 5f)
+                {
+                    Speed = 0f; Phase = FuelPhase.None;
+                    RefuelCyclesCompleted++;
+                    BuildCircuitRoute(IsBot ? 55f : 0f);
+                    Game.BotFeed(DriverName + " abasteceu (tanque cheio) e voltou p/ corrida");
+                }
+                break;
+        }
     }
 
     void DriveAI(float dt)
     {
         if (Finished) { Speed = Mathf.MoveTowards(Speed, 0f, 10f * dt); return; }
-        if (Route.Count == 0) return;
-        // Bot para uma vez p/ abastecer (justo com o jogador)
-        if (IsBot && !Refueled && WpIndex >= Route.Count / 2)
-        {
-            RefuelTimer += dt; Speed = Mathf.MoveTowards(Speed, 0f, 12f * dt);
-            if (RefuelTimer > 6f) { Refueled = true; Game.BotFeed(DriverName + " abasteceu no posto"); }
-            return;
-        }
+        MaybeStartRefuel(dt);
+        if (Phase != FuelPhase.None) { DriveFuelPhase(dt); return; }
+        if (Route.Count == 0) { Speed = Mathf.MoveTowards(Speed, 0f, 10f * dt); return; }
+        ConsumeFuel(dt);
+        FollowRoute(dt, false);
+    }
+
+    void FollowRoute(float dt, bool toStation)
+    {
         if (WpIndex >= Route.Count)
         {
             if (IsTraffic) WpIndex = 0;
@@ -164,44 +366,90 @@ public class Car : MonoBehaviour
         Vector3 wp = Route[WpIndex];
         Vector3 to = wp - transform.position; to.y = 0f;
         float dist = to.magnitude;
-        if (dist < 5.5f)
+        bool lastWp = WpIndex >= Route.Count - 1;
+        float arriveR = (toStation && lastWp) ? 1.8f : 5.5f;
+        if (dist < arriveR)
         {
-            if (IsBot) ScoreAtNode(wp);
+            if (IsBot && !toStation) ScoreAtNode(wp);
             WpIndex++;
             if (WpIndex >= Route.Count && IsTraffic) WpIndex = 0;
             return;
         }
-        // Faixa da direita
         Vector3 dir = to.normalized;
-        Vector3 right = Vector3.Cross(Vector3.up, dir);
-        Vector3 target = wp + right * 3.1f;
+        // Faixa da direita (exceto na vaga do posto); anti-travamento usa a outra faixa p/ passar
+        if (laneFlipTimer > 0f) laneFlipTimer -= dt;
+        float laneOff = laneFlipTimer > 0f ? -3.1f : 3.1f;
+        Vector3 target = (toStation && lastWp) ? wp : wp + City.RightOf(dir) * laneOff;
         Vector3 toT = target - transform.position; toT.y = 0f;
         float desiredYaw = Mathf.Atan2(toT.x, toT.z) * Mathf.Rad2Deg;
         float yaw = transform.eulerAngles.y;
         float diff = Mathf.DeltaAngle(yaw, desiredYaw);
-        float newYaw = yaw + Mathf.Clamp(diff, -55f * dt, 55f * dt);
-        transform.rotation = Quaternion.Euler(0, newYaw, 0);
+        transform.rotation = Quaternion.Euler(0, yaw + Mathf.Clamp(diff, -72f * dt, 72f * dt), 0);
         SteerVisual = Mathf.Clamp(diff / 40f, -1f, 1f);
 
         float targetSpeed = CruiseSpeed;
-        if (Mathf.Abs(diff) > 35f) targetSpeed = 5.5f;         // curva
-        else if (Mathf.Abs(diff) > 15f) targetSpeed = 8.5f;
-        // Semaforo: para no vermelho (bots as vezes furam e perdem pontos)
+        if (IsRacer) // IA respeita o limite da via (+15%, dentro da margem de 20%)
+            targetSpeed = Mathf.Min(targetSpeed, City.SpeedLimitAt(transform.position) * 1.18f / 3.6f);
+        if (Mathf.Abs(diff) > 35f) targetSpeed = 7f;
+        else if (Mathf.Abs(diff) > 15f) targetSpeed = 11f;
+        if (toStation && lastWp && dist < 14f) targetSpeed = Mathf.Min(targetSpeed, 4.5f);
+        if (IsRacer && Fuel <= 0f) targetSpeed = Phase == FuelPhase.ToStation ? 3.5f : 0f; // empurra ate o posto
+
+        bool stoppingAtRed = false;
+        // Semaforo da PROPRIA aproximacao: para antes da linha no vermelho.
         int node = City.NearestNode(wp);
-        bool ns = Mathf.Abs(dir.z) > Mathf.Abs(dir.x);
-        if (dist < 13f && dist > 6f && City.LightState(node, ns) == 2 && IsBot && Compliance > 0.3f)
-            targetSpeed = 0f;
-        if (dist < 11f && dist > 6f && City.LightState(node, ns) == 2 && IsTraffic)
-            targetSpeed = 0f;
-        // Nao bater no carro da frente
+        Vector3 nodePos = City.NodePos(node);
+        float distNode = Vector3.Distance(new Vector3(transform.position.x, 0, transform.position.z), nodePos);
+        bool wpIsNode = Vector3.Distance(wp, nodePos) < 1f;
+        if (wpIsNode && distNode > City.StopLineDist + 0.6f && distNode < 19f)
+        {
+            int approach = Mathf.Abs(dir.z) > Mathf.Abs(dir.x) ? (dir.z > 0 ? 0 : 1) : (dir.x > 0 ? 2 : 3);
+            int light = City.LightStateForApproach(node, approach);
+            if (light == 2 || (light == 1 && distNode > City.StopLineDist + 6f))
+            {
+                bool obey = true;
+                if (IsBot)
+                {
+                    int key = node * 4 + approach + City.LightCycleIndex() * 1000;
+                    if (!lightObeyDecided.Contains(key))
+                    {
+                        lightObeyDecided.Add(key);
+                        if (rnd.NextDouble() < Compliance) lightObeyYes.Add(key);
+                    }
+                    obey = lightObeyYes.Contains(key);
+                    if (obey && light == 2 && Mathf.Abs(Speed) < 0.6f && distNode < 17f &&
+                        !lightStopScored.Contains(key))
+                    {
+                        lightStopScored.Add(key);
+                        Game.BotScore(this, 30, "parou no sinal vermelho");
+                    }
+                }
+                if (obey)
+                {
+                    stoppingAtRed = true;
+                    targetSpeed = Mathf.Min(targetSpeed,
+                        Mathf.Clamp((distNode - (City.StopLineDist + 2.2f)) * 1.5f, 0f, CruiseSpeed));
+                }
+            }
+        }
+        // Nao bater no carro da frente (so quem vai no MESMO sentido; sentido
+        // contrario na outra faixa nao pode travar os dois - deadlock)
         foreach (var other in Game.AllCars)
         {
-            if (other == this) continue;
+            if (other == this || other.IsAmbulance) continue;
+            if (Vector3.Dot(transform.forward, other.Forward) < 0.5f) continue;
             Vector3 d = other.transform.position - transform.position;
-            if (d.magnitude < 8f && Vector3.Dot(transform.forward, d.normalized) > 0.75f)
-                targetSpeed = Mathf.Min(targetSpeed, Mathf.Max(0f, other.Speed - 1f));
+            if (d.magnitude < 8.5f && Vector3.Dot(transform.forward, d.normalized) > 0.72f)
+                targetSpeed = Mathf.Min(targetSpeed, Mathf.Max(0f, Mathf.Abs(other.Speed) - 1f));
         }
-        float accel = targetSpeed > Speed ? 6.5f : 14f;
+        // Anti-travamento: parado em fila (sem ser sinal vermelho) -> muda de faixa e passa
+        if (!stoppingAtRed && Mathf.Abs(Speed) < 0.8f && targetSpeed < 0.8f && Game.RaceStarted)
+        {
+            stuckTimer += dt;
+            if (stuckTimer > 4f) { stuckTimer = 0f; laneFlipTimer = 9f; }
+        }
+        else stuckTimer = 0f;
+        float accel = targetSpeed > Speed ? 8f : 15f;
         Speed = Mathf.MoveTowards(Speed, targetSpeed, accel * dt);
     }
 
@@ -211,10 +459,8 @@ public class Car : MonoBehaviour
         if (node == lastNodeScored) return;
         lastNodeScored = node;
         double roll = rnd.NextDouble();
-        if (roll < 0.45) Game.BotScore(this, 30, "parou no sinal vermelho");
-        else if (roll < 0.55) Game.BotScore(this, -80, "furou o sinal vermelho");
-        else if (roll < 0.65) Game.BotScore(this, -60, "excesso de velocidade");
-        else if (roll < 0.78) Game.BotScore(this, 50, "deu passagem ao pedestre");
+        if (roll < 0.08) Game.BotScore(this, -60, "excesso de velocidade");
+        else if (roll < 0.20) Game.BotScore(this, 50, "deu passagem ao pedestre");
     }
 
     void DriveAmbulance(float dt)

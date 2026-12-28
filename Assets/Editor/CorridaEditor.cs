@@ -4,8 +4,8 @@ using UnityEditor.SceneManagement;
 using System.IO;
 using System.Reflection;
 
-// Pipeline batchmode: screenshot em PlayMode (com HUD) e build Windows.
-// Unity -batchmode -executeMethod CorridaEditor.CapturePlay -shotMode race|menu
+// Pipeline batchmode: screenshots em edit-mode, screenshot em PlayMode e build Windows.
+// Unity -batchmode -quit -executeMethod CorridaEditor.CaptureEdit -shotMode city|accident|light
 // Unity -batchmode -quit -executeMethod CorridaEditor.BuildWindows
 public static class CorridaEditor
 {
@@ -56,7 +56,7 @@ public static class CorridaEditor
         if (!EditorApplication.isPlaying) return;
         frames++;
         double elapsed = EditorApplication.timeSinceStartup - startTime;
-        double wait = mode == "race" ? 13.0 : 3.0;
+        double wait = mode == "race" ? 16.0 : 3.0;
         if (!captured && (elapsed > wait || frames > 2500))
         {
             captured = true;
@@ -76,19 +76,17 @@ public static class CorridaEditor
         }
     }
 
-    public static void CaptureEdit()
+    static Game BootEditScene()
     {
         var boot = new GameObject("CorridaBootstrap");
         var comp = boot.AddComponent<CorridaBootstrap>();
         typeof(CorridaBootstrap).GetMethod("Awake", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(comp, null);
         var game = boot.GetComponent<Game>();
         typeof(Game).GetMethod("Awake", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(game, null);
-        // Posiciona jogador e camera p/ conferir cidade/carro
-        Game.Player.transform.position = new Vector3(-90.6f, 0.4f, -34f);
-        City.Tick(); City.SetStartSignal(0);
-        Camera cam = Camera.main;
-        cam.transform.position = new Vector3(-90.6f, 6.5f, -47f);
-        cam.transform.LookAt(new Vector3(-88f, 1.2f, -8f));
+        return game;
+    }
+    static void RenderShot(Camera cam, string name)
+    {
         int w = 1280, h = 800;
         var rt = new RenderTexture(w, h, 24);
         cam.targetTexture = rt; cam.Render();
@@ -98,8 +96,42 @@ public static class CorridaEditor
         RenderTexture.active = null; cam.targetTexture = null;
         string dir = Path.Combine(Directory.GetCurrentDirectory(), "Builds", "shots");
         Directory.CreateDirectory(dir);
-        File.WriteAllBytes(Path.Combine(dir, "edit.png"), tex.EncodeToPNG());
-        Debug.Log("SHOT_OK edit");
+        File.WriteAllBytes(Path.Combine(dir, name + ".png"), tex.EncodeToPNG());
+        Debug.Log("SHOT_OK " + name);
+    }
+
+    public static void CaptureEdit()
+    {
+        string shotMode = "city";
+        string[] args = System.Environment.GetCommandLineArgs();
+        for (int i = 0; i < args.Length - 1; i++)
+            if (args[i] == "-shotMode") shotMode = args[i + 1];
+        var game = BootEditScene();
+        Camera cam = Camera.main;
+        City.Tick(); City.SetStartSignal(0);
+        if (shotMode == "accident")
+        {
+            game.SetupAccidentShot();
+        }
+        else if (shotMode == "light")
+        {
+            // Aproximacao norte do cruzamento central: poste do jogador a direita,
+            // antes da faixa, verde virado p/ ele; transversal vermelha.
+            Game.Player.transform.position = new Vector3(3.1f, 0.4f, -26f);
+            Game.Player.transform.rotation = Quaternion.identity;
+            cam.transform.position = new Vector3(3.1f, 5.2f, -40f);
+            cam.transform.LookAt(new Vector3(1f, 1.8f, 6f));
+        }
+        else // city
+        {
+            Game.Player.transform.position = new Vector3(3.1f, 0.4f, -34f);
+            Game.Player.transform.rotation = Quaternion.identity;
+            Game.Bots[0].transform.position = new Vector3(-3.1f, 0.4f, 26f);
+            Game.Bots[0].transform.rotation = Quaternion.Euler(0, 180f, 0);
+            cam.transform.position = new Vector3(-6f, 9f, -52f);
+            cam.transform.LookAt(new Vector3(2f, 1.5f, 14f));
+        }
+        RenderShot(cam, shotMode);
     }
 
     public static void BuildWindows()
