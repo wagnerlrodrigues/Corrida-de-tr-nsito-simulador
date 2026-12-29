@@ -31,6 +31,35 @@ public static class CorridaEditor
                 so.ApplyModifiedProperties();
             }
         }
+        // V6: import settings das texturas PBR e modelos Blender
+        foreach (string guid in AssetDatabase.FindAssets("t:Texture2D", new[] { "Assets/Resources/Textures" }))
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            var imp = AssetImporter.GetAtPath(path) as TextureImporter;
+            if (imp == null) continue;
+            bool isNormal = path.Contains("_normal");
+            bool isMs = path.Contains("_ms");
+            imp.textureType = isNormal ? TextureImporterType.NormalMap : TextureImporterType.Default;
+            imp.sRGBTexture = !isNormal && !isMs;
+            imp.wrapMode = TextureWrapMode.Repeat;
+            imp.filterMode = FilterMode.Trilinear;
+            imp.anisoLevel = 6;
+            imp.mipmapEnabled = true;
+            imp.SaveAndReimport();
+        }
+        foreach (string guid in AssetDatabase.FindAssets("t:Model", new[] { "Assets/Resources/Models" }))
+        {
+            string path = AssetDatabase.GUIDToAssetPath(guid);
+            var imp = AssetImporter.GetAtPath(path) as ModelImporter;
+            if (imp == null) continue;
+            imp.globalScale = 1f;
+            imp.useFileScale = true;
+            imp.importNormals = ModelImporterNormals.Import;
+            imp.importTangents = ModelImporterTangents.CalculateMikk;
+            imp.importAnimation = false;
+            imp.materialImportMode = ModelImporterMaterialImportMode.None;
+            imp.SaveAndReimport();
+        }
         PlayerSettings.productName = "Corrida de Transito Simulador";
         PlayerSettings.companyName = "Wagner";
         AssetDatabase.SaveAssets();
@@ -142,6 +171,10 @@ public static class CorridaEditor
         else if (shotMode == "centro" || shotMode == "parque" || shotMode == "comercial")
         {
             game.SetupDistrictShot(shotMode);
+        }
+        else if (shotMode == "traffic" || shotMode == "carclose" || shotMode == "station")
+        {
+            game.SetupV6Shot(shotMode);
         }
         else // city: vista da cidade maior a partir da avenida do Centro
         {

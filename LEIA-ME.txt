@@ -1,4 +1,4 @@
-CORRIDA DE TRANSITO SIMULADOR - V5
+CORRIDA DE TRANSITO SIMULADOR - V6
 ==================================
 Nao vence quem chega primeiro: vence quem chega com MAIS PONTOS
 respeitando as leis de transito!
@@ -107,5 +107,36 @@ calcada de lajotas com meio-fio, fachadas com janelas de reflexo,
 arvores variadas e carros refeitos (hatch/sedan/van, vidro escuro,
 lataria brilhante, luz de freio e setas que piscam de verdade,
 pisca-alerta). HUD nao corta mais o texto do checkpoint.
+
+NOVIDADES V6 - SALTO VISUAL
+---------------------------
+MAIS TRANSITO: de 24 para 68 carros NPC na cidade (quase o triplo!),
+concentrados no Centro e na Av. Comercial: hatch, sedan, taxi
+amarelo, van, onibus e caminhao bau, em varias cores. As manchas
+laranja do minimapa mostram o congestionamento de verdade.
+
+MODELOS 3D DO BLENDER: carros refeitos de verdade (silhueta curva,
+capo e para-brisa inclinados, rodas que viram e giram, vidro escuro,
+farol/lanterna/seta que reagem) e props novos: arvore, poste curvo,
+banco, lixeira, hidrante, ponto de onibus, cone, bomba de gasolina,
+arco de checkpoint e predio modular nas torres do Centro.
+
+TEXTURAS PBR: asfalto com remendos e manchas de oleo, calcada de
+lajotas, fachadas diferentes por distrito, grama, concreto, telha,
+faixas da pista pintadas e reflexo da cidade na lataria e no vidro.
+
+POS-PROCESSAMENTO: cor de cinema (ACES), brilho discreto nos farois
+e letreiros, vinheta leve e sombra de contato (AO). Se o PC for
+fraco e o FPS cair, avise que a gente reduz o pos.
+
+EFEITOS FLUIDOS: carroceria balanca nas curvas, mergulha na freada
+e levanta na aceleracao; camera suave com campo de visao dinamico;
+fumaca de escapamento; marca de pneu na derrapagem; arvores
+balancando; agua do lago se mexendo; balao de fala com pop suave.
+
+TEXTOS SEM CORTE: HUD, menus, calibracao e tela final refeitos -
+painel cresce com o texto, nada cortado nem sobreposto, com acentos.
+Se algum texto ainda quebrar na sua tela, manda print!
+
 
 Boa corrida, motorista consciente!

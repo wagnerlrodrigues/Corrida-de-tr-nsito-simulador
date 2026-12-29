@@ -75,8 +75,7 @@ public static class U
         string k = c.r + "," + c.g + "," + c.b;
         Material m;
         if (paintMats.TryGetValue(k, out m)) return m;
-        m = BaseMat(); m.color = c;
-        m.SetFloat("_Glossiness", 0.55f); m.SetFloat("_Metallic", 0.15f);
+        m = Visuals.Paint(c);
         paintMats[k] = m; return m;
     }
     static Material glassMat;
@@ -84,9 +83,7 @@ public static class U
     {
         if (glassMat == null)
         {
-            glassMat = BaseMat();
-            glassMat.color = new Color(0.1f, 0.16f, 0.24f);
-            glassMat.SetFloat("_Glossiness", 0.88f); glassMat.SetFloat("_Metallic", 0.25f);
+            glassMat = Visuals.Glass();
         }
         return glassMat;
     }
@@ -137,6 +134,59 @@ public static class U
         m.mainTexture = facade; m.mainTextureScale = new Vector2(0.8f, 0.7f); m.color = tint; m.SetFloat("_Glossiness", 0.28f); m.SetFloat("_Metallic", 0.05f);
         facadeMats[fk] = m;
         return m;
+    }
+    // Material de fumaca (particulas): textura radial suave gerada, alpha blend.
+    static Material smokeMat, skidMat;
+    public static Material SmokeMaterial()
+    {
+        if (smokeMat != null) return smokeMat;
+        var tex = new Texture2D(64, 64);
+        for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++)
+        {
+            float d = Vector2.Distance(new Vector2(x, y), new Vector2(32, 32)) / 32f;
+            float a = Mathf.Clamp01(1f - d); a *= a;
+            tex.SetPixel(x, y, new Color(1f, 1f, 1f, a));
+        }
+        tex.Apply();
+        smokeMat = BaseMat();
+        smokeMat.mainTexture = tex;
+        smokeMat.SetFloat("_Mode", 3f);
+        smokeMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        smokeMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        smokeMat.SetInt("_ZWrite", 0);
+        smokeMat.DisableKeyword("_ALPHATEST_ON"); smokeMat.EnableKeyword("_ALPHABLEND_ON");
+        smokeMat.renderQueue = 3100;
+        return smokeMat;
+    }
+    public static Material SkidMaterial()
+    {
+        if (skidMat != null) return skidMat;
+        skidMat = BaseMat();
+        skidMat.color = new Color(0.05f, 0.05f, 0.06f, 0.55f);
+        skidMat.SetFloat("_Mode", 3f);
+        skidMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        skidMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        skidMat.SetInt("_ZWrite", 0);
+        skidMat.DisableKeyword("_ALPHATEST_ON"); skidMat.EnableKeyword("_ALPHABLEND_ON");
+        skidMat.renderQueue = 2950;
+        return skidMat;
+    }
+    // Texto 3D dimensionado p/ caber numa largura-alvo (letreiros nao cortam):
+    // mede com a fonte e reduz characterSize se passar da largura.
+    public static TextMesh TextFit(Transform parent, string txt, Vector3 pos, float size, Color c, Quaternion rot, float maxWidth)
+    {
+        var tm = Text(parent, txt, pos, size, c, rot);
+        float w = TextWidth(txt, size);
+        if (w > maxWidth && w > 0f) tm.characterSize = size * maxWidth / w;
+        return tm;
+    }
+    public static float TextWidth(string txt, float characterSize)
+    {
+        // Aproximacao da largura do TextMesh (fonte padrao, bold): ~0.62*size*10 por caractere
+        float widest = 0f;
+        foreach (string line in txt.Split('\n'))
+            widest = Mathf.Max(widest, line.Length * characterSize * 6.4f);
+        return widest;
     }
     public static AudioClip Tone(float freq, float dur, float vol = 0.5f, float freq2 = 0f, bool noise = false)
     {

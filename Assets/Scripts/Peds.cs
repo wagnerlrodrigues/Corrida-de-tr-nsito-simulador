@@ -12,6 +12,7 @@ public class PersonRig
     public Vector3 HomePos; public float RespawnT; public float WanderPhase;
     public Vector3 FleeDir; public float FleeTimer;
     Transform bubbleRoot; TextMesh bubbleText; GameObject bubbleBox;
+    float bubblePop = 1f;
 
     // Balao de fala sobre a cabeca. null/vazio esconde.
     public void SetBubble(string txt)
@@ -46,9 +47,15 @@ public class PersonRig
         string wrapped = Wrap(txt, 19);
         bubbleText.text = wrapped;
         int lines = wrapped.Split('\n').Length;
-        float w = 2.2f;
-        foreach (string ln in wrapped.Split('\n')) w = Mathf.Max(w, ln.Length * 0.235f + 0.55f);
-        bubbleBox.transform.localScale = new Vector3(w, lines > 1 ? 1.25f : 0.85f, 0.1f);
+        // Caixa dimensionada pelo texto MEDIDO (renderer bounds), com padding.
+        var rend = bubbleText.GetComponent<Renderer>();
+        float tw = rend != null ? rend.bounds.size.x : 2.2f;
+        float th = rend != null ? rend.bounds.size.y : 0.6f;
+        float w = Mathf.Clamp(tw + 0.55f, 1.6f, 5.2f);
+        float h = Mathf.Clamp(th + 0.42f, 0.8f, 2.2f);
+        if (lines > 1) h = Mathf.Max(h, 1.15f);
+        bubbleBox.transform.localScale = new Vector3(w, h, 0.1f);
+        bubblePop = 0f; // pop-in suave no BillboardBubble
     }
     static string Wrap(string txt, int maxChars)
     {
@@ -66,8 +73,15 @@ public class PersonRig
     // Balao sempre virado para a camera (billboard).
     public void BillboardBubble(Camera cam)
     {
-        if (bubbleRoot != null && bubbleRoot.gameObject.activeSelf && cam != null)
-            bubbleRoot.rotation = cam.transform.rotation;
+        if (bubbleRoot == null || !bubbleRoot.gameObject.activeSelf || cam == null) return;
+        bubbleRoot.rotation = cam.transform.rotation;
+        if (bubblePop < 1f)
+        {
+            bubblePop = Mathf.Min(1f, bubblePop + Time.deltaTime * 6f);
+            float k = 0.55f + 0.45f * (1f - Mathf.Pow(1f - bubblePop, 3f)); // ease-out
+            bubbleRoot.localScale = Vector3.one * k;
+        }
+        else bubbleRoot.localScale = Vector3.one;
     }
     public bool BubbleVisible { get { return bubbleRoot != null && bubbleRoot.gameObject.activeSelf; } }
 }
@@ -259,7 +273,7 @@ public static class Peds
         return true;
     }
 
-    static readonly string[] AskPhrases = { "Posso atravessar?", "Com licenca!", "Oi! Posso passar?", "Licenca, por favor!" };
+    static readonly string[] AskPhrases = { "Posso atravessar?", "Com licença!", "Oi! Posso passar?", "Licença, por favor!" };
     // Balao do pedestre da faixa: pede / agradece / reclama. So perto (culling).
     static void SetCrossBubble(CrosswalkPed cw, string txt, float seconds)
     {

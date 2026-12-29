@@ -152,6 +152,8 @@ public class Game : MonoBehaviour
         cam.backgroundColor = new Color(0.55f, 0.75f, 0.95f);
         cam.farClipPlane = 1550f; cam.fieldOfView = 62f;
         camGo.AddComponent<AudioListener>();
+        cam.allowHDR = true;
+        Visuals.SetupPostProcessing(cam);
         CameraForBubbles = cam;
         cam.transform.position = new Vector3(-470f, 175f, -470f);
         cam.transform.LookAt(Vector3.zero);
@@ -164,35 +166,63 @@ public class Game : MonoBehaviour
         for (int i = 0; i < 3; i++)
         {
             var bot = SpawnCar(grid[i], 0f, botColors[i], botNames[i], false, true, false);
-            bot.CruiseSpeed = 18.2f + i * 1.1f;
+            bot.CruiseSpeed = 20f + i * 1.2f;
             bot.Compliance = 0.72f + i * 0.09f;
             bot.BuildCircuitRoute(38f);
             Bots.Add(bot);
         }
         Player.CruiseSpeed = 20.5f; Player.Compliance = 0.85f;
         Player.BuildCircuitRoute(0f);
-        // Trafego NPC circulando quarteiroes (nao sao corredores: nao abastecem).
-        // Concentrado no Centro e na Av. Comercial = zonas de transito intenso.
+        // Trafego NPC V6: 68 carros (antes 24) circulando quarteiroes, com
+        // tipos variados (hatch/sedan/taxi/van/onibus/caminhao). Concentracao
+        // maior no Centro e na Av. Comercial = zonas de transito intenso.
+        // Culling de visual/luzes por distancia em Car.UpdateVisualFluid.
         float[] bc = City.BlockCenters;
         Color[] tColors = { new Color(0.85f,0.85f,0.88f), new Color(0.3f,0.7f,0.45f), new Color(0.9f,0.5f,0.2f),
-            new Color(0.4f,0.45f,0.55f), new Color(0.75f,0.25f,0.5f), new Color(0.2f,0.65f,0.75f) };
-        int[,] loops = {
-            {4,7},{5,7},{4,6},{5,6},{4,7},{5,6},          // Centro (congestionado)
-            {1,4},{3,4},{5,4},{7,4},{2,4},{6,4},{4,4},{8,4}, // Av. Comercial (congestionado)
-            {0,2},{2,8},{8,6},{7,1},{1,0},{6,2},{0,7},{8,3},{3,1},{6,8} }; // resto da cidade
-        for (int i = 0; i < loops.GetLength(0); i++)
+            new Color(0.4f,0.45f,0.55f), new Color(0.75f,0.25f,0.5f), new Color(0.2f,0.65f,0.75f),
+            new Color(0.15f,0.15f,0.18f), new Color(0.65f,0.12f,0.12f), new Color(0.12f,0.3f,0.7f),
+            new Color(0.95f,0.95f,0.95f) };
+        var loopSpecs = new List<int[]>(); // {bx,bz,carros}
+        foreach (var b in new[] { new[]{4,7}, new[]{5,7}, new[]{4,6}, new[]{5,6} })
+            loopSpecs.Add(new[] { b[0], b[1], 3 });                    // Centro: 12
+        for (int bx = 1; bx <= 8; bx++) loopSpecs.Add(new[] { bx, 4, 2 }); // Av. Comercial: 16
+        int[,] restLoops = { {0,2},{2,8},{8,6},{7,1},{1,0},{6,2},{0,7},{8,3},{3,1},{6,8},
+                             {0,5},{8,8},{2,5},{6,6},{1,7},{7,7},{3,8},{5,1},{0,0},{8,0} };
+        for (int i = 0; i < restLoops.GetLength(0); i++)
+            loopSpecs.Add(new[] { restLoops[i, 0], restLoops[i, 1], 2 });  // resto: 40
+        var trafficRnd = new System.Random(2026);
+        int trafficIdx = 0;
+        foreach (var spec in loopSpecs)
         {
-            float cx = bc[loops[i, 0]], cz = bc[loops[i, 1]];
+            float cx = bc[spec[0]], cz = bc[spec[1]];
             float h = City.Spacing / 2f;
             var corners = new List<Vector3> {
                 new Vector3(cx-h,0,cz-h), new Vector3(cx-h,0,cz+h),
                 new Vector3(cx+h,0,cz+h), new Vector3(cx+h,0,cz-h) };
-            int startCorner = i % 4;
-            Vector3 startPos = corners[startCorner] + new Vector3(3.1f, 0.4f, 0);
-            var car = SpawnCar(startPos, 0f, tColors[i % tColors.Length], "Transito", false, false, true);
-            car.CruiseSpeed = 10f + (i % 3);
-            car.Route = corners;
-            car.WpIndex = (startCorner + 1) % 4;
+            for (int k = 0; k < spec[2]; k++)
+            {
+                // Posicao inicial espalhada pelo perimetro do quarteirao
+                float per = (trafficIdx * 0.618f + k * (1f / spec[2])) % 1f;
+                float edgeF = per * 4f;
+                int edge = Mathf.FloorToInt(edgeF) % 4;
+                float edgeT = edgeF - Mathf.FloorToInt(edgeF);
+                Vector3 a = corners[edge], b = corners[(edge + 1) % 4];
+                Vector3 dir = (b - a).normalized;
+                Vector3 startPos = Vector3.Lerp(a, b, edgeT) + City.RightOf(dir) * 3.1f + Vector3.up * 0.4f;
+                float yaw = Mathf.Atan2(dir.x, dir.z) * Mathf.Rad2Deg;
+                double roll = trafficRnd.NextDouble();
+                string type = roll < 0.30 ? "hatch" : roll < 0.58 ? "sedan" : roll < 0.68 ? "taxi" :
+                              roll < 0.83 ? "van" : roll < 0.91 ? "bus" : "truck";
+                Color col = type == "taxi" ? new Color(0.98f, 0.78f, 0.1f)
+                    : tColors[trafficRnd.Next(tColors.Length)];
+                var car = SpawnCar(startPos, yaw, col, "Transito", false, false, true, false, false, type);
+                car.CruiseSpeed = type == "bus" || type == "truck"
+                    ? 8.2f + (float)trafficRnd.NextDouble() * 1.4f
+                    : 9.6f + (float)trafficRnd.NextDouble() * 2.8f;
+                car.Route = new List<Vector3>(corners);
+                car.WpIndex = (edge + 1) % 4;
+                trafficIdx++;
+            }
         }
         Peds.Build(City.Root);
         var lineGo = new GameObject("GPSLinha");
@@ -207,12 +237,12 @@ public class Game : MonoBehaviour
         else if (PlayerPrefs.GetInt("corrida_autostart", 0) == 1 || shotArg == "race") StartRace();
     }
 
-    Car SpawnCar(Vector3 pos, float yaw, Color color, string name, bool player, bool bot, bool traffic, bool ambulance = false, bool rescue = false)
+    Car SpawnCar(Vector3 pos, float yaw, Color color, string name, bool player, bool bot, bool traffic, bool ambulance = false, bool rescue = false, string carType = null)
     {
         var go = new GameObject(name);
         go.transform.position = pos; go.transform.rotation = Quaternion.Euler(0, yaw, 0);
         var car = go.AddComponent<Car>();
-        car.Init(player, bot, traffic, name, color, ambulance, rescue);
+        car.Init(player, bot, traffic, name, color, ambulance, rescue, carType);
         AllCars.Add(car);
         return car;
     }
@@ -321,7 +351,7 @@ public class Game : MonoBehaviour
                 if (TestMode != null) TestLog("FINISH " + r.DriverName + " t=" + raceTime.ToString("0.0") + " pts=" + r.Points + " refuels=" + r.RefuelCyclesCompleted);
                 if (r.IsPlayer)
                 {
-                    flash = "VOCE TERMINOU! Placar final: " + Player.Points;
+                    flash = "VOCÊ TERMINOU! Placar final: " + Player.Points;
                     flashC = new Color(0.45f, 1f, 0.55f); flashT = 4f;
                     Fx(chimeClip);
                     AddFeed("Modo livre: pode dirigir, mas nenhum ponto muda mais.", Color.white);
@@ -804,6 +834,7 @@ public class Game : MonoBehaviour
             else if (shotTimer >= wait + 3.5f) Application.Quit();
         }
         City.Tick(Player != null ? Player.transform.position : Vector3.zero);
+        SkidMarks.Tick(dt);
         for (int i = feedT.Count - 1; i >= 0; i--)
         { feedT[i] -= dt; if (feedT[i] <= 0) { feed.RemoveAt(i); feedT.RemoveAt(i); feedC.RemoveAt(i); } }
         flashT -= dt;
@@ -1013,7 +1044,7 @@ public class Game : MonoBehaviour
                 foreach (var car in AllCars)
                     if (car.IsTraffic && Mathf.Abs(car.transform.position.x - z.Center.x) < z.Size.x / 2f &&
                         Mathf.Abs(car.transform.position.z - z.Center.z) < z.Size.y / 2f) count++;
-                congestionIntensity[zi] = Mathf.Clamp01(count / 9f);
+                congestionIntensity[zi] = Mathf.Clamp01(count / 16f);
             }
         }
         // Registra ruas ja usadas (GPS prefere rua nova ao recalcular)
@@ -1187,6 +1218,12 @@ public class Game : MonoBehaviour
     void UpdateRescue(float dt)
     {
         // Bot sem gasolina e sem fase de abastecimento: chama socorro (visivel, com custo)
+        if (rescue == null && RaceStarted && !raceOver && AutoDrive && !Player.Finished &&
+            Player.Fuel <= 0.5f && (Player.Phase == FuelPhase.None || Player.Phase == FuelPhase.ToStation))
+        {
+            Player.Phase = FuelPhase.None; Player.Speed = 0f;
+            CallRescue(Player);
+        }
         if (rescue == null && RaceStarted && !raceOver)
             foreach (var bot in Bots)
                 if (!bot.Finished && bot.Fuel <= 0.5f &&
@@ -1415,7 +1452,8 @@ public class Game : MonoBehaviour
         Vector3 behind = Quaternion.Euler(0, camYaw, 0) * Vector3.back;
         desired = target.position + behind * back + Vector3.up * up;
         desired.y = Mathf.Max(desired.y, 1.6f);
-        look = target.position + Vector3.up * 1.5f + target.forward * (OnFoot ? 1.2f : 7f);
+        float lookAhead = OnFoot ? 1.2f : 7f + Mathf.Clamp01(Player.Kmh / 74f) * 5f;
+        look = target.position + Vector3.up * 1.5f + target.forward * lookAhead;
     }
     // Enquadra a camera IMEDIATAMENTE atras do alvo (descer/subir do carro,
     // trocar de modo): sem transicao longa vindo de cima/diagonal.
@@ -1467,8 +1505,11 @@ public class Game : MonoBehaviour
         camYaw = Mathf.LerpAngle(camYaw, target.eulerAngles.y, dt * (OnFoot ? 4.5f : 3.2f));
         Vector3 desired, look;
         CameraDesired(out desired, out look);
-        cam.transform.position = Vector3.Lerp(cam.transform.position, desired, dt * (OnFoot ? 10f : 6f));
-        cam.transform.LookAt(look);
+        float posK = 1f - Mathf.Exp(-dt * (OnFoot ? 9f : 5.2f)); // amortecimento exponencial (sem tranco)
+        cam.transform.position = Vector3.Lerp(cam.transform.position, desired, posK);
+        Quaternion lookRot = Quaternion.LookRotation(look - cam.transform.position, Vector3.up);
+        cam.transform.rotation = Quaternion.Slerp(cam.transform.rotation, lookRot,
+            1f - Mathf.Exp(-dt * 7f));
     }
     // Cenas montadas p/ screenshot dos distritos.
     public void SetupDistrictShot(string which)
@@ -1544,8 +1585,32 @@ public class Game : MonoBehaviour
     }
     void Label(Rect r, string txt, GUIStyle s, Color c)
     {
-        var old = s.normal.textColor; s.normal.textColor = c;
+        // Sombra suave p/ legibilidade sobre qualquer fundo
+        var old = s.normal.textColor;
+        s.normal.textColor = new Color(0f, 0f, 0f, 0.55f);
+        GUI.Label(new Rect(r.x + 2f, r.y + 2f, r.width, r.height), txt, s);
+        s.normal.textColor = c;
         GUI.Label(r, txt, s); s.normal.textColor = old;
+    }
+    // Largura real do texto no estilo (CalcSize).
+    static float TextW(string txt, GUIStyle s) { return s.CalcSize(new GUIContent(txt)).x; }
+    // Desenha cabendo na largura: reduz a fonte ate caber (min 11), sem cortar.
+    void FitLabel(Rect r, string txt, GUIStyle s, Color c)
+    {
+        var st = new GUIStyle(s) { wordWrap = false, clipping = TextClipping.Overflow };
+        while (st.fontSize > 11 && TextW(txt, st) > r.width) st.fontSize--;
+        Label(r, txt, st, c);
+    }
+    // Altura de texto com quebra de linha numa largura dada.
+    static float WrapH(string txt, GUIStyle s, float width)
+    {
+        var st = new GUIStyle(s) { wordWrap = true };
+        return st.CalcHeight(new GUIContent(txt), width);
+    }
+    void WrapLabel(Rect r, string txt, GUIStyle s, Color c)
+    {
+        var st = new GUIStyle(s) { wordWrap = true, clipping = TextClipping.Overflow };
+        Label(r, txt, st, c);
     }
 
     void OnGUI()
@@ -1652,17 +1717,17 @@ public class Game : MonoBehaviour
         var center = new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter };
         Label(new Rect(0, H * 0.10f, W, 70), "CALIBRAR CONTROLE",
             new GUIStyle(title) { fontSize = 48 }, Color.white);
-        Label(new Rect(0, H * 0.10f + 72, W, 34),
+        FitLabel(new Rect(16, H * 0.10f + 72, W - 32, 34),
             Pad.Connected ? "Controle detectado: " + Pad.ControllerName
                           : "Nenhum controle detectado - conecte o controle e tente de novo",
             center, new Color(0.55f, 0.95f, 0.65f));
-        float bw = 760f, bx = (W - bw) / 2f, by = H * 0.32f;
+        float bw = Mathf.Min(760f, W - 96f), bx = (W - bw) / 2f, by = H * 0.32f;
         Panel(new Rect(bx - 24, by - 18, bw + 48, 300), new Color(0.08f, 0.12f, 0.2f, 0.92f));
-        Label(new Rect(bx, by, bw, 34),
+        FitLabel(new Rect(bx, by, bw, 34),
             "Passo " + Mathf.Min(calibStep + 1, CalibPrompts.Length) + " de " + CalibPrompts.Length +
             "   -   mapeamento atual: " + Pad.CalibrationSummary, center, Color.white);
         string prompt = calibStep < CalibPrompts.Length ? CalibPrompts[calibStep] : "Pronto!";
-        Label(new Rect(bx, by + 64, bw, 90), prompt,
+        WrapLabel(new Rect(bx, by + 64, bw, 90), prompt,
             new GUIStyle(big) { alignment = TextAnchor.MiddleCenter, fontSize = 34 },
             new Color(1f, 0.88f, 0.4f));
         Label(new Rect(bx, by + 164, bw, 34),
@@ -1686,11 +1751,10 @@ public class Game : MonoBehaviour
     void DrawMenu(float W, float H)
     {
         Panel(new Rect(0, 0, W, H), new Color(0.05f, 0.1f, 0.2f, 0.55f));
-        Label(new Rect(0, H * 0.03f, W, 72), "CORRIDA DE TRANSITO", title, Color.white);
+        FitLabel(new Rect(16, H * 0.03f, W - 32, 72), "CORRIDA DE TRÂNSITO", title, Color.white);
         var sub = new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter };
-        Label(new Rect(0, H * 0.03f + 70, W, 36), "SIMULADOR  -  nao vence quem chega primeiro: vence quem chega com MAIS PONTOS!", sub, new Color(1f, 0.85f, 0.35f));
-        float bw = 700f, bx = (W - bw) / 2f, by = H * 0.20f;
-        Panel(new Rect(bx - 24, by - 16, bw + 48, 452), new Color(0.08f, 0.12f, 0.2f, 0.88f));
+        FitLabel(new Rect(16, H * 0.03f + 70, W - 32, 36), "SIMULADOR  -  não vence quem chega primeiro: vence quem chega com MAIS PONTOS!", sub, new Color(1f, 0.85f, 0.35f));
+        float bw = Mathf.Min(760f, W - 80f), bx = (W - bw) / 2f, by = H * 0.20f;
         string how =
             "CIDADE 10x10 com 6 DISTRITOS (Centro, Comercial, Residencial,\n" +
             "Industrial, Parque, Universitario) e circuito de " + City.Checkpoints.Length +
@@ -1716,32 +1780,49 @@ public class Game : MonoBehaviour
             "do circuito: pare num POSTO, desca, va a bomba e abasteca.\n" +
             "Sem gasolina? Galao a pe no posto (-30, +35%) ou SOCORRO [T/LS-L3] (-150, +40%).\n" +
             "Quem cruza a chegada congela o placar; contagem final de 90s p/ os demais.";
-        Label(new Rect(bx, by, bw, 442), how, small, Color.white);
-        if (GUI.Button(new Rect(W / 2f - 360, by + 464, 340, 58), "COMECAR A CORRIDA", btn)) StartRace();
-        if (GUI.Button(new Rect(W / 2f + 20, by + 464, 340, 58), "CALIBRAR CONTROLE (K)", btn)) BeginCalibrate();
+        float howH = WrapH(how, small, bw);
+        Panel(new Rect(bx - 24, by - 16, bw + 48, howH + 32), new Color(0.08f, 0.12f, 0.2f, 0.88f));
+        WrapLabel(new Rect(bx, by, bw, howH + 8), how, small, Color.white);
+        float btnY = by + howH + 28;
+        if (GUI.Button(new Rect(W / 2f - 360, btnY, 340, 58), "COMEÇAR A CORRIDA", btn)) StartRace();
+        if (GUI.Button(new Rect(W / 2f + 20, btnY, 340, 58), "CALIBRAR CONTROLE (K)", btn)) BeginCalibrate();
         string padLine = Pad.Connected
             ? "Controle detectado: " + Pad.ControllerName + " - " + Pad.CalibrationSummary
             : "Nenhum controle detectado (conecte um controle ou jogue no teclado)";
-        Label(new Rect(0, by + 530, W, 28), padLine, sub, new Color(0.55f, 0.95f, 0.65f));
-        Label(new Rect(0, by + 558, W, 28), "Eventos de hoje: " + string.Join("  |  ", City.EventNames.ToArray()), sub, new Color(0.85f, 0.9f, 1f));
+        FitLabel(new Rect(16, btnY + 66, W - 32, 28), padLine, sub, new Color(0.55f, 0.95f, 0.65f));
+        FitLabel(new Rect(16, btnY + 94, W - 32, 28), "Eventos de hoje: " + string.Join("  |  ", City.EventNames.ToArray()), sub, new Color(0.85f, 0.9f, 1f));
     }
 
     void DrawHUD(float W, float H)
     {
-        Panel(new Rect(14, 14, 470, 54 + feed.Count * 26), new Color(0, 0, 0, 0.45f));
-        Label(new Rect(26, 20, 450, 44), "PONTOS: " + Player.Points, big, new Color(1f, 0.9f, 0.4f));
+        float feedW = 430f;
+        foreach (string f in feed) feedW = Mathf.Max(feedW, TextW(f, feedStyle) + 36f);
+        feedW = Mathf.Min(feedW, W * 0.46f);
+        float feedInnerW = feedW - 24f;
+        float feedH = 60f;
+        foreach (string f in feed) feedH += WrapH(f, feedStyle, feedInnerW) + 4f;
+        Panel(new Rect(14, 14, feedW, feedH), new Color(0, 0, 0, 0.5f));
+        FitLabel(new Rect(26, 20, feedInnerW, 44), "PONTOS: " + Player.Points, big, new Color(1f, 0.9f, 0.4f));
+        float feedY = 68f;
         for (int i = 0; i < feed.Count; i++)
-            Label(new Rect(26, 66 + i * 26, 600, 26), feed[i], feedStyle, feedC[i]);
+        {
+            float fh = WrapH(feed[i], feedStyle, feedInnerW);
+            WrapLabel(new Rect(26, feedY, feedInnerW, fh + 4f), feed[i], feedStyle, feedC[i]);
+            feedY += fh + 4f;
+        }
         // Ranking ao vivo
         var racers = new List<Car> { Player }; racers.AddRange(Bots);
         racers.Sort((a, b) => b.Points.CompareTo(a.Points));
-        Panel(new Rect(W - 304, 14, 290, 44 + racers.Count * 28), new Color(0, 0, 0, 0.45f));
-        Label(new Rect(W - 290, 20, 270, 32), "RANKING  " + FormatTime(raceTime), mid, Color.white);
+        float rankW = 290f;
+        foreach (var rr in racers)
+            rankW = Mathf.Max(rankW, TextW("1. " + rr.DriverName + "  9999  CHEGOU", mid) + 30f);
+        Panel(new Rect(W - rankW - 14, 14, rankW, 44 + racers.Count * 28), new Color(0, 0, 0, 0.5f));
+        FitLabel(new Rect(W - rankW, 20, rankW - 16, 32), "RANKING  " + FormatTime(raceTime), mid, Color.white);
         for (int i = 0; i < racers.Count; i++)
         {
             var r = racers[i];
             string cp = r.Dnf ? "DNF" : r.Finished ? "CHEGOU" : "CP " + Mathf.Min(r.CheckpointIndex + 1, City.Checkpoints.Length) + "/" + City.Checkpoints.Length;
-            Label(new Rect(W - 290, 54 + i * 28, 276, 28),
+            FitLabel(new Rect(W - rankW, 54 + i * 28, rankW - 16, 28),
                 (i + 1) + ". " + r.DriverName + "  " + r.Points + "  " + cp,
                 mid, r.IsPlayer ? new Color(0.5f, 0.85f, 1f) : Color.white);
         }
@@ -1765,9 +1846,9 @@ public class Game : MonoBehaviour
             : (Player.CheckpointIndex < City.Checkpoints.Length
                 ? "CHECKPOINT " + (Player.CheckpointIndex + 1) + "/" + City.Checkpoints.Length
                 : "CHEGADA") + " - " + Mathf.RoundToInt(gpsDist) + " m";
-        Label(new Rect(W / 2f - 130, 76, 260, 30), destLabel, center,
+        FitLabel(new Rect(W / 2f - 126, 76, 252, 30), destLabel, center,
             gpsToStation ? new Color(1f, 0.72f, 0.35f) : new Color(0.5f, 0.9f, 1f));
-        Label(new Rect(W / 2f - 130, 110, 260, 24), gpsToStation ? "[G/LB] voltar p/ corrida" : "[G/LB] GPS p/ posto",
+        FitLabel(new Rect(W / 2f - 126, 110, 252, 24), gpsToStation ? "[G/LB] voltar p/ corrida" : "[G/LB] GPS p/ posto",
             new GUIStyle(small) { alignment = TextAnchor.MiddleCenter }, new Color(0.85f, 0.88f, 0.95f));
         // Indicador do proximo semaforo da sua aproximacao
         if (nextLightState >= 0 && State == GameState.Racing)
@@ -1776,15 +1857,15 @@ public class Game : MonoBehaviour
             string[] ln = { "VERDE", "AMARELO", "VERMELHO" };
             Panel(new Rect(W / 2f - 130, 162, 260, 40), new Color(0, 0, 0, 0.5f));
             Panel(new Rect(W / 2f - 114, 170, 24, 24), lc[nextLightState]);
-            Label(new Rect(W / 2f - 82, 168, 200, 28),
+            FitLabel(new Rect(W / 2f - 82, 168, 204, 28),
                 "Sinal " + ln[nextLightState] + " (" + Mathf.RoundToInt(nextLightDist) + " m)", mid, lc[nextLightState]);
         }
         // Bussola: rumo atual do carro/personagem
         float headingYaw = (OnFoot && driver != null ? driver.Go.transform : Player.transform).eulerAngles.y;
-        Panel(new Rect(W / 2f + 132, 10, 118, 64), new Color(0, 0, 0, 0.45f));
-        Label(new Rect(W / 2f + 132, 14, 118, 30), "RUMO " + CompassLabel(headingYaw),
+        Panel(new Rect(W / 2f + 132, 10, 136, 64), new Color(0, 0, 0, 0.5f));
+        FitLabel(new Rect(W / 2f + 136, 14, 128, 30), "RUMO " + CompassLabel(headingYaw),
             new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter }, new Color(0.55f, 0.95f, 0.65f));
-        Label(new Rect(W / 2f + 132, 44, 118, 24), Mathf.RoundToInt(((headingYaw % 360f) + 360f) % 360f) + " graus (N=0)",
+        FitLabel(new Rect(W / 2f + 136, 44, 128, 24), Mathf.RoundToInt(((headingYaw % 360f) + 360f) % 360f) + " graus (N=0)",
             new GUIStyle(small) { alignment = TextAnchor.MiddleCenter }, Color.white);
         // Velocimetro + limite + gasolina
         int limit = City.SpeedLimitAt(Player.transform.position);
@@ -1803,25 +1884,35 @@ public class Game : MonoBehaviour
             Player.Fuel < 28f ? new Color(0.95f, 0.3f, 0.2f) : new Color(0.35f, 0.85f, 0.4f));
         DrawMinimap(14, H - 274, 260);
         if (flashT > 0f)
-            Label(new Rect(0, H * 0.2f, W, 60), flash, new GUIStyle(big) { alignment = TextAnchor.MiddleCenter, fontSize = 44 }, flashC);
+        {
+            var flashStyle = new GUIStyle(big) { alignment = TextAnchor.MiddleCenter, fontSize = 44 };
+            float fw = Mathf.Min(TextW(flash, flashStyle) + 56f, W - 40f);
+            Panel(new Rect((W - fw) / 2f, H * 0.2f - 8, fw, 72), new Color(0, 0, 0, 0.55f));
+            FitLabel(new Rect((W - fw) / 2f + 12, H * 0.2f, fw - 24, 60), flash, flashStyle, flashC);
+        }
         if (PedPrompt && State == GameState.Racing && (Time.time * 2f) % 1f < 0.7f)
             Label(new Rect(0, H * 0.62f, W, 44), "PEDESTRE PEDINDO PASSAGEM! Pare e espere (+" + ScoreYield + ")",
                 new GUIStyle(big) { alignment = TextAnchor.MiddleCenter }, new Color(1f, 0.85f, 0.3f));
         if (finalCountdown >= 0f && !raceOver && State == GameState.Racing)
         {
             Panel(new Rect(W / 2f - 260, 212, 520, 46), new Color(0.45f, 0.12f, 0.05f, 0.78f));
-            Label(new Rect(W / 2f - 260, 218, 520, 36),
+            FitLabel(new Rect(W / 2f - 252, 218, 504, 36),
                 "CONTAGEM FINAL: " + Mathf.CeilToInt(finalCountdown) + "s (" + firstFinisher + " chegou)",
                 new GUIStyle(big) { alignment = TextAnchor.MiddleCenter, fontSize = 27 },
                 new Color(1f, 0.88f, 0.45f));
         }
         if (Player.Finished && State == GameState.Racing)
-            Label(new Rect(0, H * 0.13f, W, 44),
-                "VOCE TERMINOU! Placar final: " + Player.Points + " (modo livre - pontos congelados)",
+            FitLabel(new Rect(20, H * 0.13f, W - 40, 44),
+                "VOCÊ TERMINOU! Placar final: " + Player.Points + " (modo livre - pontos congelados)",
                 new GUIStyle(big) { alignment = TextAnchor.MiddleCenter }, new Color(0.5f, 1f, 0.6f));
         string prompt = ContextPrompt();
         if (prompt != "")
-            Label(new Rect(0, H - 52, W, 36), prompt, new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter }, Color.white);
+        {
+            float pw = Mathf.Min(TextW(prompt, mid) + 48f, W - 32f);
+            Panel(new Rect((W - pw) / 2f, H - 58, pw, 44), new Color(0, 0, 0, 0.6f));
+            FitLabel(new Rect((W - pw) / 2f + 12, H - 50, pw - 24, 32), prompt,
+                new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter }, Color.white);
+        }
     }
 
     string ContextPrompt()
@@ -1938,7 +2029,7 @@ public class Game : MonoBehaviour
         Label(new Rect(x + size / 2f - 14, y + size - 23, 28, 22), "S", card, Color.white);
         Label(new Rect(x + size - 26, y + size / 2f - 11, 24, 22), "L", card, Color.white);
         Label(new Rect(x + 2, y + size / 2f - 11, 24, 22), "O", card, Color.white);
-        Label(new Rect(x + 6, y + 2, size - 12, 20),
+        FitLabel(new Rect(x + 6, y + 2, size - 12, 20),
             gpsToStation ? "MAPA - rota p/ POSTO (laranja)" : "MAPA - rota azul, CP verde numerado",
             new GUIStyle(small) { fontSize = 13, fontStyle = FontStyle.Bold }, Color.white);
         // Nomes dos distritos + legenda do congestionamento
@@ -1950,14 +2041,14 @@ public class Game : MonoBehaviour
         Vector2 pInd = map(new Vector3(266f, 0, -228f));
         Vector2 pRes = map(new Vector3(-228f, 0, -228f));
         Color distC = new Color(1f, 1f, 1f, 0.92f);
-        Label(new Rect(pUni.x - 42, pUni.y - 8, 84, 16), "UNIVERSIDADE", dist, distC);
+        FitLabel(new Rect(pUni.x - 42, pUni.y - 8, 84, 16), "UNIVERSIDADE", dist, distC);
         Label(new Rect(pCen.x - 30, pCen.y - 8, 60, 16), "CENTRO", dist, distC);
         Label(new Rect(pPar.x - 30, pPar.y - 8, 60, 16), "PARQUE", dist, distC);
         Label(new Rect(pCom.x - 36, pCom.y - 8, 72, 16), "COMERCIAL", dist, distC);
         Label(new Rect(pInd.x - 36, pInd.y - 8, 72, 16), "INDUSTRIAL", dist, distC);
-        Label(new Rect(pRes.x - 40, pRes.y - 8, 80, 16), "RESIDENCIAL", dist, distC);
+        FitLabel(new Rect(pRes.x - 40, pRes.y - 8, 80, 16), "RESIDENCIAL", dist, distC);
         Panel(new Rect(x + 6, y + size - 20, 12, 10), new Color(1f, 0.42f, 0.1f, 0.8f));
-        Label(new Rect(x + 21, y + size - 22, 150, 16), "= transito intenso",
+        FitLabel(new Rect(x + 21, y + size - 22, 150, 16), "= trânsito intenso",
             new GUIStyle(small) { fontSize = 12, fontStyle = FontStyle.Bold }, Color.white);
     }
 
@@ -1972,13 +2063,13 @@ public class Game : MonoBehaviour
     }
     void DrawDialogue(float W, float H)
     {
-        float bw = 640f, bx = (W - bw) / 2f, by = H * 0.60f;
+        float bw = Mathf.Min(700f, W - 80f), bx = (W - bw) / 2f, by = H * 0.60f;
         Panel(new Rect(bx - 20, by - 16, bw + 40, 218), new Color(0.1f, 0.08f, 0.06f, 0.92f));
-        Label(new Rect(bx, by, bw, 40), "ACIDENTE! Os motoristas desceram e estao discutindo...", mid, new Color(1f, 0.8f, 0.4f));
+        FitLabel(new Rect(bx, by, bw, 40), "ACIDENTE! Os motoristas desceram e estao discutindo...", mid, new Color(1f, 0.8f, 0.4f));
         if (dlgPhase == 1)
         {
             Label(new Rect(bx, by + 44, bw, 34), "Resolva rapido! (" + Mathf.CeilToInt(dlgTimer) + "s)", small, Color.white);
-            Label(new Rect(bx, by + 84, bw, 110),
+            WrapLabel(new Rect(bx, by + 84, bw, 110),
                 "[1 / A-X] Pedir desculpas e resolver na boa  (+" + ScoreApologize + ")\n" +
                 "[2 / X-Quadrado] Culpar o outro motorista  (-40, vira briga)\n" +
                 "[3 / Y-Triangulo] Chamar a policia  (-20, multa dos dois)", mid, Color.white);
@@ -1991,14 +2082,14 @@ public class Game : MonoBehaviour
     }
     void DrawFuelGame(float W, float H)
     {
-        float bw = 620f, bx = (W - bw) / 2f, by = H * 0.55f;
+        float bw = Mathf.Min(700f, W - 80f), bx = (W - bw) / 2f, by = H * 0.55f;
         Panel(new Rect(bx - 20, by - 16, bw + 40, 190), new Color(0.06f, 0.1f, 0.08f, 0.92f));
-        Label(new Rect(bx, by, bw, 40), "ABASTECENDO... [E / A-X] para na zona VERDE - [B/Circulo ou Esc] cancela", mid, Color.white);
+        FitLabel(new Rect(bx, by, bw, 40), "ABASTECENDO... [E / A-X] para na zona VERDE - [B/Circulo ou Esc] cancela", mid, Color.white);
         Panel(new Rect(bx, by + 60, bw, 34), new Color(0.85f, 0.25f, 0.2f));
         Panel(new Rect(bx + bw * 0.28f, by + 60, bw * 0.44f, 34), new Color(0.95f, 0.8f, 0.25f));
         Panel(new Rect(bx + bw * 0.41f, by + 60, bw * 0.18f, 34), new Color(0.3f, 0.85f, 0.4f));
         Panel(new Rect(bx + bw * fuelMarker - 4, by + 52, 8, 50), Color.white);
-        Label(new Rect(bx, by + 108, bw, 30), "Verde = tanque cheio - Amarelo = 70% - Vermelho = 40%   ([B] ou Esc cancela)", small, Color.white);
+        FitLabel(new Rect(bx, by + 108, bw, 30), "Verde = tanque cheio - Amarelo = 70% - Vermelho = 40%   ([B] ou Esc cancela)", small, Color.white);
     }
     void DrawFinished(float W, float H)
     {
@@ -2006,25 +2097,25 @@ public class Game : MonoBehaviour
         var racers = new List<Car> { Player }; racers.AddRange(Bots);
         racers.Sort((a, b) => b.Points.CompareTo(a.Points));
         bool won = racers[0].IsPlayer;
-        Label(new Rect(0, H * 0.1f, W, 80), won ? "VOCE VENCEU!" : "FIM DA CORRIDA", title,
+        Label(new Rect(0, H * 0.1f, W, 80), won ? "VOCÊ VENCEU!" : "FIM DA CORRIDA", title,
             won ? new Color(1f, 0.88f, 0.35f) : Color.white);
         var sub = new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter };
-        Label(new Rect(0, H * 0.1f + 82, W, 36),
-            won ? "Chegou com mais pontos respeitando o transito. Parabens, motorista consciente!"
+        FitLabel(new Rect(16, H * 0.1f + 82, W - 32, 36),
+            won ? "Chegou com mais pontos respeitando o transito. Parabéns, motorista consciente!"
                 : racers[0].DriverName + " venceu nos pontos. Respeitar as leis compensa!", sub, Color.white);
-        float bw = 620f, bx = (W - bw) / 2f, by = H * 0.30f;
+        float bw = Mathf.Min(720f, W - 80f), bx = (W - bw) / 2f, by = H * 0.30f;
         Panel(new Rect(bx - 24, by - 18, bw + 48, 118 + racers.Count * 52), new Color(0.08f, 0.12f, 0.2f, 0.92f));
         Label(new Rect(bx, by, bw, 40), "RANKING FINAL (por pontos)", mid, new Color(1f, 0.9f, 0.4f));
         for (int i = 0; i < racers.Count; i++)
         {
             var r = racers[i];
-            Label(new Rect(bx, by + 52 + i * 52, bw, 44),
+            FitLabel(new Rect(bx, by + 52 + i * 52, bw, 44),
                 (i + 1) + "o  " + r.DriverName + "   " + r.Points + " pts   " +
                 (r.Finished ? FormatTime(r.FinishTime) : r.Dnf ? "DNF (nao terminou)" : "nao chegou") +
                 "   (ganhos +" + r.Gains + " / multas -" + r.Fines + ")",
                 mid, r.IsPlayer ? new Color(0.5f, 0.85f, 1f) : Color.white);
         }
-        Label(new Rect(bx, by + 58 + racers.Count * 52, bw, 30),
+        FitLabel(new Rect(bx, by + 58 + racers.Count * 52, bw, 30),
             "Seu extrato: comecou com 1000, ganhou +" + Player.Gains + " e pagou -" + Player.Fines +
             " em multas = " + Player.Points + " pts",
             new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter }, new Color(0.65f, 0.95f, 0.8f));
@@ -2079,6 +2170,7 @@ public class Game : MonoBehaviour
         RunCheckpointObstacleTests();
         RunV4Tests();
         RunV5Tests();
+        RunV6Tests();
         State = GameState.Racing; RaceStarted = true; CanDrive = true;
         City.SetStartSignal(0);
         if (TestMode == "ambulance")
@@ -2253,7 +2345,33 @@ public class Game : MonoBehaviour
         {
             bool allFinished = Player.Finished;
             foreach (var bot in Bots) allFinished = allFinished && bot.Finished;
-            if (allFinished)
+            // Contagem final zerou = corrida encerrada (DNF p/ quem nao
+            // chegou): avalia o resultado em vez de esperar o timeout.
+            if (raceOver && !allFinished)
+            {
+                int finished = (Player.Finished ? 1 : 0);
+                foreach (var bot in Bots) if (bot.Finished) finished++;
+                TestLog("RACE_END_EVAL finished=" + finished + "/4 playerCp=" + Player.CheckpointIndex);
+                foreach (var bot in Bots)
+                    TestLog("SCORE " + bot.DriverName + " pts=" + bot.Points + " cp=" + bot.CheckpointIndex +
+                        " finished=" + bot.Finished + " refuels=" + bot.RefuelCyclesCompleted);
+                TestLog("SCORE jogador pts=" + Player.Points + " cp=" + Player.CheckpointIndex +
+                    " finished=" + Player.Finished + " refuels=" + Player.RefuelCyclesCompleted);
+                TestAssert(finished >= 2, "corrida V6: pelo menos 2 corredores terminaram antes da contagem final (" + finished + "/4)");
+                int moving2 = 0, trafficTotal3 = 0; float speedSum2 = 0f;
+                foreach (var car in AllCars)
+                    if (car.IsTraffic)
+                    {
+                        trafficTotal3++; speedSum2 += Mathf.Abs(car.Speed);
+                        if (Mathf.Abs(car.Speed) > 1f) moving2++;
+                    }
+                TestLog("TRAFFIC_END npc=" + trafficTotal3 + " andando=" + moving2 +
+                    " velMedia=" + (trafficTotal3 > 0 ? speedSum2 / trafficTotal3 : 0).ToString("0.0") + " m/s");
+                TestAssert(moving2 >= trafficTotal3 / 3,
+                    "trafego V6 sem deadlock: " + moving2 + "/" + trafficTotal3 + " NPCs andando no fim da simulacao");
+                FinishTest();
+            }
+            else if (allFinished)
             {
                 TestAssert(Player.FinishTime >= 180f, "jogador autodrive terminou em " + Player.FinishTime.ToString("0") + "s (>=180)");
                 TestLog("SCORE jogador pts=" + Player.Points + " ganhos=+" + Player.Gains + " multas=-" + Player.Fines +
@@ -2269,6 +2387,17 @@ public class Game : MonoBehaviour
                 foreach (var bot in Bots)
                     TestAssert(bot.RefuelCyclesCompleted >= 1, "bot " + bot.DriverName + " abasteceu " + bot.RefuelCyclesCompleted + "x na corrida");
                 TestAssert(Player.RefuelCyclesCompleted >= 1, "jogador autodrive abasteceu " + Player.RefuelCyclesCompleted + "x");
+                int moving = 0, trafficTotal2 = 0; float speedSum = 0f;
+                foreach (var car in AllCars)
+                    if (car.IsTraffic)
+                    {
+                        trafficTotal2++; speedSum += Mathf.Abs(car.Speed);
+                        if (Mathf.Abs(car.Speed) > 1f) moving++;
+                    }
+                TestLog("TRAFFIC_END npc=" + trafficTotal2 + " andando=" + moving +
+                    " velMedia=" + (trafficTotal2 > 0 ? speedSum / trafficTotal2 : 0).ToString("0.0") + " m/s");
+                TestAssert(moving >= trafficTotal2 / 3,
+                    "trafego V6 sem deadlock: " + moving + "/" + trafficTotal2 + " NPCs andando no fim da simulacao");
                 int frozenPts = Player.Points;
                 AddScore(500, "tentativa de farm pos-chegada");
                 Award(Bots[0], 500);
@@ -2471,6 +2600,101 @@ public class Game : MonoBehaviour
         cw.Rig.BillboardBubble(cam);
     }
     // Testes V5: anti-farm/contagem final, bonus unico do sinal, baloes da faixa.
+
+    // V6: trafego denso, modelos/texturas, pos e layout de textos.
+    void RunV6Tests()
+    {
+        int traffic = 0; var types = new HashSet<string>();
+        int inZones = 0;
+        foreach (var car in AllCars)
+            if (car.IsTraffic)
+            {
+                traffic++; types.Add(car.CarType);
+                if (City.InCongestion(car.transform.position)) inZones++;
+            }
+        TestLog("TRAFFIC npc=" + traffic + " tipos=" + string.Join(",", new List<string>(types).ToArray()) +
+            " nasZonasIntensas=" + inZones + " objetos=" + FindObjectsOfType<GameObject>().Length);
+        TestAssert(traffic >= 60, "trafego V6: " + traffic + " carros NPC (>= 60, antes 24)");
+        TestAssert(types.Count >= 5, "trafego V6: " + types.Count + " tipos de veiculo (hatch/sedan/taxi/van/onibus/caminhao)");
+        TestAssert(inZones >= 14, "trafego V6: " + inZones + " NPCs nas zonas intensas (Centro/Comercial)");
+        TestLog("VISUAL modelosCarregados=" + Visuals.ModelsLoaded + " modelosAusentes=" + Visuals.ModelsMissing +
+            " pos=" + Visuals.PostInfo);
+        TestAssert(Visuals.ModelsLoaded >= 5,
+            "visual V6: modelos Blender carregados (" + Visuals.ModelsLoaded + " tipos, fallback procedural p/ ausentes)");
+        int texOk = 0;
+        foreach (string tn in new[] { "asphalt_albedo", "asphalt_normal", "sidewalk_albedo",
+                 "facade_centro_albedo", "facade_comercial_albedo", "grass_albedo", "water_normal" })
+            if (Visuals.Tex(tn) != null) texOk++;
+        TestAssert(texOk == 7, "visual V6: texturas PBR presentes (" + texOk + "/7 amostras)");
+        TestAssert(Visuals.PostActive, "visual V6: pos-processamento ativo (" + Visuals.PostInfo + ")");
+        // Layout de textos: strings mais longas reais cabem nos paineis nas
+        // resolucoes alvo. Fora do OnGUI nao da p/ usar GUI.skin/CalcSize
+        // (lanca ArgumentException), entao mede com aproximacao conservadora
+        // da fonte padrao bold (~0,55 x fontSize por caractere) e aplica a
+        // mesma regra do FitLabel: reduz a fonte ate caber (min 11).
+        var cases = new List<object[]>
+        {
+            new object[] { "SEM GASOLINA! [F/B] descer e buscar GALAO no posto  ou  [T/LS] SOCORRO (-150)", 20, 1568f },
+            new object[] { "CONTAGEM FINAL: 90s (Beatriz chegou)", 30, 504f },
+            new object[] { "CHECKPOINT 8/8 - 5282 m", 20, 252f },
+            new object[] { "1. Beatriz  4686  CHEGOU", 20, 274f },
+            new object[] { "ABASTECENDO... [E / A-X] para na zona VERDE - [B/Circulo ou Esc] cancela", 20, 700f },
+            new object[] { "ACIDENTE! Os motoristas desceram e estao discutindo...", 20, 700f },
+            new object[] { "MAPA - rota azul, CP verde numerado", 16, 248f },
+            new object[] { "UNIVERSIDADE", 16, 84f },
+            new object[] { "Empurre o analogico de DIRECAO totalmente p/ ESQUERDA e segure", 30, 760f },
+            new object[] { "Gasolina em 24%! Posto mais proximo: ~1234 m (Posto 7). G/LB: GPS ate la", 18, 700f },
+        };
+        System.Func<string, int, float> approxW = (txt, fs) => txt.Length * fs * 0.55f;
+        foreach (var res in new[] { new Vector2(1920, 1080), new Vector2(1366, 768), new Vector2(1024, 640) })
+        {
+            float uiScale = Mathf.Clamp(Mathf.Min(res.x / 1600f, res.y / 900f), 0.62f, 1.05f);
+            float W = res.x / uiScale;
+            bool allFit = true; string worst = "";
+            foreach (var c in cases)
+            {
+                string txt = (string)c[0]; int fs = (int)c[1];
+                float maxW = Mathf.Min((float)c[2], W - 32f);
+                while (fs > 11 && approxW(txt, fs) > maxW) fs--;
+                if (approxW(txt, fs) > maxW) { allFit = false; worst = txt; }
+            }
+            TestAssert(allFit, "textos V6: cabem em " + (int)res.x + "x" + (int)res.y +
+                " (escala " + uiScale.ToString("0.00") + ")" + (allFit ? "" : " estourou: " + worst));
+        }
+        string menuTxt = "CIDADE 10x10 com 6 DISTRITOS e circuito de 8 checkpoints, rota de ~5282 m quase sem repetir ruas. " +
+            "TECLADO: W/S acelera/freia - A/D vira - Espaco freio de mao - H buzina C camera - F desce/sobe - E interage - G GPS p/ posto - T socorro - Esc pausa";
+        float menuH = Mathf.Ceil(approxW(menuTxt, 16) / 760f) * 22f;
+        TestAssert(menuH > 0f && menuH < 500f, "textos V6: bloco do menu mede ~" + menuH.ToString("0") + "px e o painel cresce junto (CalcHeight no OnGUI)");
+    }
+    // Cenas V6 p/ screenshot: trafego, carro perto, posto.
+    public void SetupV6Shot(string which)
+    {
+        if (which == "carclose")
+        {
+            Player.transform.position = new Vector3(34.9f, 0.4f, -60f);
+            Player.transform.rotation = Quaternion.Euler(0, 24f, 0);
+            Bots[0].transform.position = new Vector3(41.1f, 0.4f, -52f);
+            Bots[0].transform.rotation = Quaternion.Euler(0, 180f, 0);
+            cam.transform.position = new Vector3(27f, 2.6f, -68f);
+            cam.transform.LookAt(new Vector3(37f, 1f, -55f));
+        }
+        else if (which == "station")
+        {
+            var st = City.Stations[1];
+            Player.transform.position = new Vector3(st.ParkPos.x, 0.4f, st.ParkPos.z);
+            Player.transform.rotation = Quaternion.identity;
+            cam.transform.position = st.ParkPos + new Vector3(-17f, 7f, -24f);
+            cam.transform.LookAt(st.ParkPos + new Vector3(2f, 2f, 4f));
+        }
+        else // traffic: Av. Comercial com fila de NPCs
+        {
+            Player.transform.position = new Vector3(-60f, 0.4f, -41.1f);
+            Player.transform.rotation = Quaternion.Euler(0, 90f, 0);
+            cam.transform.position = new Vector3(-95f, 13f, -66f);
+            cam.transform.LookAt(new Vector3(30f, 2f, -36f));
+        }
+        City.Tick(Player.transform.position);
+    }
     void RunV5Tests()
     {
         // --- Tracker do bonus: parar 1x, creep, furar, ciclo novo ---

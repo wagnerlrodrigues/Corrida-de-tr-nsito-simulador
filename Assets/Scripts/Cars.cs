@@ -14,6 +14,8 @@ public class Car : MonoBehaviour
     public string DriverName = "Voce";
     public Color DriverColor = Color.blue;
     public bool IsPlayer, IsBot, IsTraffic, IsAmbulance, IsRescue;
+    public string CarType = "sedan"; // hatch/sedan/van/bus/truck/taxi (modelo Blender)
+    public bool HandbrakeOn;
     public bool ScoreFrozen; // placar congelado ao cruzar a chegada (anti-farm)
     public bool Dnf;         // nao terminou dentro da contagem final
     public bool HazardOn;    // pisca-alerta (acidente / sem gasolina / socorro)
@@ -36,6 +38,10 @@ public class Car : MonoBehaviour
     Renderer[] brakeLights; Renderer[] turnLights; // [esq, dir]
     static Material brakeOffMat, brakeOnMat, turnOffMat, turnOnMat;
     Transform driverSilhouette;
+    Transform suspRoot;      // suspensao visual (rolagem/mergulho amortecidos)
+    GameObject visualRoot;
+    float prevSpeed, suspRoll, suspPitch, cullTimer;
+    ParticleSystem exhaust;
     // Abastecimento
     public FuelPhase Phase = FuelPhase.None;
     public Station FuelStation;
@@ -43,7 +49,7 @@ public class Car : MonoBehaviour
     public int RefuelCyclesCompleted;
     public float FuelBeforeRefuel;
     float phaseTimer; Vector3 parkFrom; float parkYawFrom; float fuelCheckTimer;
-    float stuckTimer; float laneFlipTimer;
+    float stuckTimer; float laneFlipTimer; int stuckFlips; float wpProgressTimer; int lastWpSeen = -1;
     Rigidbody rb;
     List<Transform> wheels = new List<Transform>();
     List<Transform> frontPivots = new List<Transform>();
@@ -59,20 +65,24 @@ public class Car : MonoBehaviour
     public Vector3 Forward { get { return transform.forward; } }
     public bool IsRacer { get { return IsPlayer || IsBot; } }
 
-    public void Init(bool player, bool bot, bool traffic, string name, Color color, bool ambulance = false, bool rescue = false)
+    public void Init(bool player, bool bot, bool traffic, string name, Color color, bool ambulance = false, bool rescue = false, string carType = null)
     {
         IsPlayer = player; IsBot = bot; IsTraffic = traffic; IsAmbulance = ambulance; IsRescue = rescue;
         DriverName = name; DriverColor = color;
         rnd = new System.Random(name.GetHashCode() & 0x7fffffff);
-        var visual = BuildCarVisual(transform, color, player || ambulance);
+        CarType = carType ?? (ambulance ? "van" : rescue ? "truck" : player ? "sedan" :
+            bot ? new[] { "hatch", "sedan", "van" }[Mathf.Abs(name.GetHashCode()) % 3] : "sedan");
+        var visual = BuildCarVisual(transform, color, player || ambulance, CarType);
+        visualRoot = visual;
+        suspRoot = visual.transform.Find("Suspensao");
         var brakes = new List<Renderer>(); var turns = new List<Renderer>();
         foreach (var t in visual.GetComponentsInChildren<Transform>())
         {
-            if (t.name.StartsWith("Roda")) wheels.Add(t);
+            if (t.name.StartsWith("Roda") || t.name.StartsWith("Wheel_")) wheels.Add(t);
             if (t.name.StartsWith("PivoD")) frontPivots.Add(t);
-            if (t.name.StartsWith("Lanterna")) brakes.Add(t.GetComponent<Renderer>());
-            if (t.name.StartsWith("Seta")) turns.Add(t.GetComponent<Renderer>());
-            if (t.name == "MotoristaSilhueta") driverSilhouette = t;
+            if (t.name.StartsWith("Lanterna") || t.name.StartsWith("Taillight")) brakes.Add(t.GetComponent<Renderer>());
+            if (t.name.StartsWith("Seta") || t.name.StartsWith("Turn")) turns.Add(t.GetComponent<Renderer>());
+            if (t.name == "MotoristaSilhueta" || t.name == "Driver") driverSilhouette = t;
         }
         brakeLights = brakes.ToArray(); turnLights = turns.ToArray();
         rb = gameObject.AddComponent<Rigidbody>();
@@ -80,7 +90,11 @@ public class Car : MonoBehaviour
         rb.constraints = RigidbodyConstraints.FreezeRotationX | RigidbodyConstraints.FreezeRotationZ;
         rb.collisionDetectionMode = CollisionDetectionMode.ContinuousDynamic;
         var col = gameObject.AddComponent<BoxCollider>();
-        col.size = new Vector3(1.9f, 1.1f, 4.3f); col.center = new Vector3(0, 0.65f, 0);
+        if (CarType == "bus") { col.size = new Vector3(2.5f, 2.6f, 10f); col.center = new Vector3(0, 1.5f, 0); }
+        else if (CarType == "truck") { col.size = new Vector3(2.3f, 2.4f, 6.5f); col.center = new Vector3(0, 1.4f, 0); }
+        else if (CarType == "van") { col.size = new Vector3(1.95f, 1.7f, 4.9f); col.center = new Vector3(0, 0.95f, 0); }
+        else { col.size = new Vector3(1.9f, 1.1f, 4.3f); col.center = new Vector3(0, 0.65f, 0); }
+        if (IsRacer || IsAmbulance || IsRescue) BuildExhaust();
         prevPos = transform.position;
         if (ambulance)
         {
@@ -104,6 +118,8 @@ public class Car : MonoBehaviour
             HazardOn = true;
         }
     }
+    public static Material BrakeOffMaterial() { EnsureLightMats(); return brakeOffMat; }
+    public static Material TurnOffMaterial() { EnsureLightMats(); return turnOffMat; }
     static void EnsureLightMats()
     {
         if (brakeOnMat != null) return;
@@ -145,56 +161,97 @@ public class Car : MonoBehaviour
     // capo inclinado, cabine recuada, vidro escuro brilhante, lataria com
     // smoothness, rodas salientes com aro, blob shadow, motorista-silhueta e
     // variantes hatch/sedan/van por proporcao (ambulancia/socorro = van).
-    public static GameObject BuildCarVisual(Transform parent, Color color, bool sporty)
+    public static GameObject BuildCarVisual(Transform parent, Color color, bool sporty, string carType = "sedan")
     {
+        // V6: modelo 3D do Blender (Resources/Models/car_<tipo>) com suspensao
+        // visual; se o FBX faltar, cai p/ o visual procedural abaixo.
+        var modelRoot = new GameObject("CarroVisual"); modelRoot.transform.SetParent(parent, false);
+        var susp = new GameObject("Suspensao"); susp.transform.SetParent(modelRoot.transform, false);
+        var model = Visuals.SpawnModel("car_" + carType, susp.transform, color);
+        if (model != null)
+        {
+            // Rodas dianteiras ganham pivo de direcao no centro da roda.
+            foreach (string wn in new[] { "Wheel_FL", "Wheel_FR" })
+            {
+                Transform wheel = null;
+                foreach (var t in model.GetComponentsInChildren<Transform>(true))
+                    if (t.name == wn) wheel = t;
+                if (wheel != null)
+                {
+                    var pivot = new GameObject("PivoD_" + wn).transform;
+                    pivot.SetParent(model.transform, false);
+                    pivot.localPosition = model.transform.InverseTransformPoint(wheel.position);
+                    pivot.localRotation = Quaternion.identity;
+                    wheel.SetParent(pivot, true);
+                }
+            }
+            // Sombra de contato suave sob o modelo
+            float len = carType == "bus" ? 10.4f : carType == "truck" ? 6.9f : carType == "van" ? 5.3f : 4.7f;
+            float wid = carType == "bus" || carType == "truck" ? 2.9f : 2.3f;
+            var blob = U.Cyl(modelRoot.transform, "BlobShadow", new Vector3(0, 0.04f, 0), 1f, 0.02f,
+                new Color(0.05f, 0.06f, 0.07f), false);
+            blob.transform.localScale = new Vector3(wid, 0.01f, len);
+            var blobMat = U.UniqueMat(new Color(0.04f, 0.05f, 0.06f, 0.42f));
+            blobMat.SetFloat("_Mode", 3f);
+            blobMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+            blobMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+            blobMat.SetInt("_ZWrite", 0);
+            blobMat.DisableKeyword("_ALPHATEST_ON"); blobMat.EnableKeyword("_ALPHABLEND_ON");
+            blobMat.renderQueue = 3000;
+            blob.GetComponent<Renderer>().sharedMaterial = blobMat;
+            blob.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            return modelRoot;
+        }
+        Object.DestroyImmediate(modelRoot);
         var g = new GameObject("CarroVisual"); g.transform.SetParent(parent, false);
+        var suspFb = new GameObject("Suspensao"); suspFb.transform.SetParent(g.transform, false);
         var dark = new Color(0.1f, 0.11f, 0.14f);
         int variant = sporty ? 1 : Mathf.Abs(parent.name.GetHashCode()) % 3; // 0 hatch 1 sedan 2 van
         float cabinZ = variant == 0 ? -0.45f : variant == 2 ? 0.25f : -0.3f;
         float cabinH = variant == 2 ? 0.95f : 0.58f;
         float cabinLen = variant == 0 ? 1.9f : variant == 2 ? 2.5f : 2.05f;
         // Blob shadow (chao falso sob o carro, sem custo de sombra real)
-        var blob = U.Cyl(g.transform, "BlobShadow", new Vector3(0, 0.045f, 0), 1.55f, 0.02f,
+        var blobFb = U.Cyl(suspFb.transform, "BlobShadow", new Vector3(0, 0.045f, 0), 1.55f, 0.02f,
             new Color(0.05f, 0.06f, 0.07f), false);
-        blob.transform.localScale = new Vector3(2.5f, 0.01f, 4.9f);
-        var blobMat = U.UniqueMat(new Color(0.04f, 0.05f, 0.06f, 0.45f));
-        blobMat.SetFloat("_Mode", 3f);
-        blobMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
-        blobMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
-        blobMat.SetInt("_ZWrite", 0);
-        blobMat.DisableKeyword("_ALPHATEST_ON"); blobMat.EnableKeyword("_ALPHABLEND_ON");
-        blobMat.renderQueue = 3000;
-        blob.GetComponent<Renderer>().sharedMaterial = blobMat;
-        blob.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        blobFb.transform.localScale = new Vector3(2.5f, 0.01f, 4.9f);
+        var blobMatFb = U.UniqueMat(new Color(0.04f, 0.05f, 0.06f, 0.45f));
+        blobMatFb.SetFloat("_Mode", 3f);
+        blobMatFb.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        blobMatFb.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        blobMatFb.SetInt("_ZWrite", 0);
+        blobMatFb.DisableKeyword("_ALPHATEST_ON"); blobMatFb.EnableKeyword("_ALPHABLEND_ON");
+        blobMatFb.renderQueue = 3000;
+        blobFb.GetComponent<Renderer>().sharedMaterial = blobMatFb;
+        blobFb.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         // Chassi baixo/largo + saias laterais
-        var body = U.Box(g.transform, "Corpo", new Vector3(0, 0.52f, 0), new Vector3(1.86f, 0.58f, 4.3f), color, false);
+        var body = U.Box(suspFb.transform, "Corpo", new Vector3(0, 0.52f, 0), new Vector3(1.86f, 0.58f, 4.3f), color, false);
         body.GetComponent<Renderer>().sharedMaterial = U.PaintMat(color);
-        U.Box(g.transform, "SaiaE", new Vector3(-0.94f, 0.34f, 0), new Vector3(0.08f, 0.3f, 3.4f), dark, false);
-        U.Box(g.transform, "SaiaD", new Vector3(0.94f, 0.34f, 0), new Vector3(0.08f, 0.3f, 3.4f), dark, false);
+        U.Box(suspFb.transform, "SaiaE", new Vector3(-0.94f, 0.34f, 0), new Vector3(0.08f, 0.3f, 3.4f), dark, false);
+        U.Box(suspFb.transform, "SaiaD", new Vector3(0.94f, 0.34f, 0), new Vector3(0.08f, 0.3f, 3.4f), dark, false);
         // Capo inclinado (volume girado) e frente arredondada por para-choque
-        var hood = U.Box(g.transform, "Capo", new Vector3(0, 0.74f, 1.62f), new Vector3(1.68f, 0.22f, 1.25f), color, false);
+        var hood = U.Box(suspFb.transform, "Capo", new Vector3(0, 0.74f, 1.62f), new Vector3(1.68f, 0.22f, 1.25f), color, false);
         hood.transform.rotation = Quaternion.Euler(7f, 0, 0);
         hood.GetComponent<Renderer>().sharedMaterial = U.PaintMat(color);
-        U.Box(g.transform, "Grade", new Vector3(0, 0.52f, 2.16f), new Vector3(1.15f, 0.3f, 0.1f), dark, false);
+        U.Box(suspFb.transform, "Grade", new Vector3(0, 0.52f, 2.16f), new Vector3(1.15f, 0.3f, 0.1f), dark, false);
         // Cabine recuada com vidro escuro brilhante + pilares + teto menor
-        var cabin = U.Box(g.transform, "Cabine", new Vector3(0, 0.82f + cabinH / 2f, cabinZ),
+        var cabin = U.Box(suspFb.transform, "Cabine", new Vector3(0, 0.82f + cabinH / 2f, cabinZ),
             new Vector3(1.58f, cabinH, cabinLen), new Color(0.1f, 0.16f, 0.24f), false);
         cabin.GetComponent<Renderer>().sharedMaterial = U.GlassMat();
         float roofY = 0.86f + cabinH;
-        var roof = U.Box(g.transform, "Teto", new Vector3(0, roofY, cabinZ - 0.08f),
+        var roof = U.Box(suspFb.transform, "Teto", new Vector3(0, roofY, cabinZ - 0.08f),
             new Vector3(1.44f, 0.1f, cabinLen * 0.82f), color, false);
         roof.GetComponent<Renderer>().sharedMaterial = U.PaintMat(color);
         foreach (float sx in new[] { -0.8f, 0.8f })
         {
-            U.Box(g.transform, "PilarA", new Vector3(sx, 0.82f + cabinH / 2f, cabinZ + cabinLen / 2f - 0.06f),
+            U.Box(suspFb.transform, "PilarA", new Vector3(sx, 0.82f + cabinH / 2f, cabinZ + cabinLen / 2f - 0.06f),
                 new Vector3(0.09f, cabinH, 0.09f), color, false);
-            U.Box(g.transform, "PilarC", new Vector3(sx, 0.82f + cabinH / 2f, cabinZ - cabinLen / 2f + 0.06f),
+            U.Box(suspFb.transform, "PilarC", new Vector3(sx, 0.82f + cabinH / 2f, cabinZ - cabinLen / 2f + 0.06f),
                 new Vector3(0.09f, cabinH, 0.09f), color, false);
-            U.Box(g.transform, "Macaneta", new Vector3(sx * 1.18f, 0.72f, cabinZ - 0.35f),
+            U.Box(suspFb.transform, "Macaneta", new Vector3(sx * 1.18f, 0.72f, cabinZ - 0.35f),
                 new Vector3(0.05f, 0.06f, 0.34f), dark, false);
         }
         // Motorista-silhueta dentro da cabine (so renderiza perto - ver UpdateCarLights)
-        var drv = new GameObject("MotoristaSilhueta"); drv.transform.SetParent(g.transform, false);
+        var drv = new GameObject("MotoristaSilhueta"); drv.transform.SetParent(suspFb.transform, false);
         drv.transform.localPosition = new Vector3(-0.38f, 0.78f, cabinZ + 0.25f);
         U.Box(drv.transform, "TroncoMotorista", new Vector3(0, 0.28f, 0), new Vector3(0.42f, 0.55f, 0.26f),
             new Color(0.25f, 0.3f, 0.5f), false);
@@ -202,38 +259,38 @@ public class Car : MonoBehaviour
         // Faixa esportiva so no jogador/ambulancia
         if (sporty)
         {
-            U.Box(g.transform, "Faixa", new Vector3(0, 0.83f, 0.55f), new Vector3(0.46f, 0.05f, 3.1f), Color.white, false);
-            U.Box(g.transform, "Aerofolio", new Vector3(0, 1.08f, -2.02f), new Vector3(1.8f, 0.09f, 0.42f), dark, false);
+            U.Box(suspFb.transform, "Faixa", new Vector3(0, 0.83f, 0.55f), new Vector3(0.46f, 0.05f, 3.1f), Color.white, false);
+            U.Box(suspFb.transform, "Aerofolio", new Vector3(0, 1.08f, -2.02f), new Vector3(1.8f, 0.09f, 0.42f), dark, false);
             foreach (float sx in new[] { -0.7f, 0.7f })
-                U.Box(g.transform, "SuporteAero", new Vector3(sx, 0.9f, -2.02f), new Vector3(0.09f, 0.32f, 0.09f), dark, false);
+                U.Box(suspFb.transform, "SuporteAero", new Vector3(sx, 0.9f, -2.02f), new Vector3(0.09f, 0.32f, 0.09f), dark, false);
         }
-        U.Box(g.transform, "ParaChoqueD", new Vector3(0, 0.34f, 2.18f), new Vector3(1.9f, 0.34f, 0.2f), dark, false);
-        U.Box(g.transform, "ParaChoqueT", new Vector3(0, 0.34f, -2.18f), new Vector3(1.9f, 0.34f, 0.2f), dark, false);
-        U.Box(g.transform, "Placa", new Vector3(0, 0.42f, -2.3f), new Vector3(0.62f, 0.2f, 0.04f), Color.white, false);
+        U.Box(suspFb.transform, "ParaChoqueD", new Vector3(0, 0.34f, 2.18f), new Vector3(1.9f, 0.34f, 0.2f), dark, false);
+        U.Box(suspFb.transform, "ParaChoqueT", new Vector3(0, 0.34f, -2.18f), new Vector3(1.9f, 0.34f, 0.2f), dark, false);
+        U.Box(suspFb.transform, "Placa", new Vector3(0, 0.42f, -2.3f), new Vector3(0.62f, 0.2f, 0.04f), Color.white, false);
         foreach (float sx in new[] { -0.62f, 0.62f })
         {
             // Farois com brilho + setas ambar nos cantos (frente e tras)
-            U.Sph(g.transform, "Farol", new Vector3(sx, 0.68f, 2.14f), 0.16f, new Color(1f, 0.96f, 0.78f), 1.5f);
-            U.Box(g.transform, "SetaF", new Vector3(sx * 1.42f, 0.62f, 2.12f), new Vector3(0.2f, 0.16f, 0.08f),
+            U.Sph(suspFb.transform, "Farol", new Vector3(sx, 0.68f, 2.14f), 0.16f, new Color(1f, 0.96f, 0.78f), 1.5f);
+            U.Box(suspFb.transform, "SetaF", new Vector3(sx * 1.42f, 0.62f, 2.12f), new Vector3(0.2f, 0.16f, 0.08f),
                 new Color(1f, 0.62f, 0.1f), false);
-            U.Box(g.transform, "Lanterna", new Vector3(sx, 0.66f, -2.16f), new Vector3(0.44f, 0.18f, 0.08f),
+            U.Box(suspFb.transform, "Lanterna", new Vector3(sx, 0.66f, -2.16f), new Vector3(0.44f, 0.18f, 0.08f),
                 new Color(0.85f, 0.1f, 0.1f), false);
-            U.Box(g.transform, "SetaT", new Vector3(sx * 1.42f, 0.66f, -2.16f), new Vector3(0.2f, 0.16f, 0.08f),
+            U.Box(suspFb.transform, "SetaT", new Vector3(sx * 1.42f, 0.66f, -2.16f), new Vector3(0.2f, 0.16f, 0.08f),
                 new Color(1f, 0.62f, 0.1f), false);
-            U.Box(g.transform, "Espelho", new Vector3(sx * 1.66f, 1.02f, cabinZ + cabinLen / 2f - 0.25f),
+            U.Box(suspFb.transform, "Espelho", new Vector3(sx * 1.66f, 1.02f, cabinZ + cabinLen / 2f - 0.25f),
                 new Vector3(0.26f, 0.18f, 0.1f), color, false);
         }
         // Rodas salientes com pneu grosso e aro
         foreach (float sx in new[] { -0.94f, 0.94f }) foreach (float sz in new[] { 1.42f, -1.42f })
         {
             var pivot = new GameObject(sz > 0 ? "PivoD" : "PivoT").transform;
-            pivot.SetParent(g.transform, false); pivot.localPosition = new Vector3(sx, 0.38f, sz);
+            pivot.SetParent(suspFb.transform, false); pivot.localPosition = new Vector3(sx, 0.38f, sz);
             var wheel = U.Cyl(pivot, "Roda", Vector3.zero, 0.38f, 0.34f, new Color(0.06f, 0.06f, 0.07f), false);
             wheel.transform.rotation = Quaternion.Euler(0, 0, 90f);
             var hub = U.Cyl(pivot, "Calota", new Vector3(sx > 0 ? 0.18f : -0.18f, 0, 0), 0.2f, 0.05f,
                 new Color(0.85f, 0.86f, 0.9f), false);
             hub.transform.rotation = Quaternion.Euler(0, 0, 90f);
-            var arch = U.Box(g.transform, "ParaLama", new Vector3(sx, 0.78f, sz),
+            var arch = U.Box(suspFb.transform, "ParaLama", new Vector3(sx, 0.78f, sz),
                 new Vector3(0.16f, 0.18f, 1.05f), dark, false);
             arch.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
@@ -296,9 +353,13 @@ public class Car : MonoBehaviour
         rb.velocity = new Vector3(v.x, rb.velocity.y, v.z);
         rb.angularVelocity = Vector3.zero;
         if (transform.position.y < -2f) { transform.position = new Vector3(transform.position.x, 1f, transform.position.z); Speed = 0f; }
-        UpdateCarLights();
-        foreach (var w in wheels) w.Rotate(Vector3.right, Speed * dt * 140f, Space.Self);
-        foreach (var p in frontPivots) p.localRotation = Quaternion.Euler(0, SteerVisual * 28f, 0);
+        UpdateVisualFluid(dt);
+        if (visualRoot == null || visualRoot.activeSelf)
+        {
+            UpdateCarLights();
+            foreach (var w in wheels) w.Rotate(transform.right, Speed * dt * 140f, Space.World);
+            foreach (var p in frontPivots) p.localRotation = Quaternion.Euler(0, SteerVisual * 28f, 0);
+        }
 
         // Bot que fura o vermelho da PROPRIA aproximacao perde pontos (regra real, nao sorteio)
         if (IsBot && Game.RaceStarted && Phase == FuelPhase.None)
@@ -313,6 +374,80 @@ public class Car : MonoBehaviour
             }
         }
         prevPos = transform.position;
+    }
+
+    // ---------- V6: suspensao visual, escapamento, marcas, culling ----------
+    void BuildExhaust()
+    {
+        var go = new GameObject("Escapamento");
+        go.transform.SetParent(transform, false);
+        go.transform.localPosition = new Vector3(0.55f, 0.28f, -2.25f);
+        exhaust = go.AddComponent<ParticleSystem>();
+        var main = exhaust.main;
+        main.startLifetime = 0.85f; main.startSpeed = 1.6f;
+        main.startSize = new ParticleSystem.MinMaxCurve(0.16f, 0.34f);
+        main.startColor = new Color(0.82f, 0.84f, 0.88f, 0.32f);
+        main.maxParticles = 90; main.simulationSpace = ParticleSystemSimulationSpace.World;
+        var emission = exhaust.emission; emission.rateOverTime = 0f;
+        var shape = exhaust.shape; shape.shapeType = ParticleSystemShapeType.Cone;
+        shape.angle = 14f; shape.radius = 0.06f;
+        go.transform.localRotation = Quaternion.Euler(0, 180f, 0);
+        var vel = exhaust.velocityOverLifetime; vel.enabled = true;
+        vel.y = new ParticleSystem.MinMaxCurve(0.55f);
+        var size = exhaust.sizeOverLifetime; size.enabled = true;
+        size.size = new ParticleSystem.MinMaxCurve(1f, AnimationCurve.Linear(0f, 0.45f, 1f, 2.1f));
+        var col = exhaust.colorOverLifetime; col.enabled = true;
+        var grad = new Gradient();
+        grad.SetKeys(
+            new[] { new GradientColorKey(new Color(0.82f, 0.84f, 0.88f), 0f), new GradientColorKey(new Color(0.9f, 0.91f, 0.94f), 1f) },
+            new[] { new GradientAlphaKey(0.34f, 0f), new GradientAlphaKey(0f, 1f) });
+        col.color = grad;
+        var rend = go.GetComponent<ParticleSystemRenderer>();
+        rend.material = U.SmokeMaterial();
+        rend.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        rend.receiveShadows = false;
+    }
+
+    void UpdateVisualFluid(float dt)
+    {
+        // Culling: trafego longe nao renderiza nem anima detalhe (logica segue).
+        cullTimer -= dt;
+        if (cullTimer <= 0f)
+        {
+            cullTimer = 0.45f;
+            if (visualRoot != null && Game.Player != null && !IsPlayer)
+            {
+                float d = Vector3.Distance(transform.position, Game.Player.transform.position);
+                bool show = d < 205f || IsRacer || IsAmbulance || IsRescue;
+                if (visualRoot.activeSelf != show) visualRoot.SetActive(show);
+            }
+        }
+        // Suspensao: rolagem na curva + mergulho na freada + balanco na
+        // aceleracao, amortecidos (separado da fisica).
+        float accel = dt > 0f ? (Speed - prevSpeed) / dt : 0f;
+        prevSpeed = Speed;
+        float targetRoll = Mathf.Clamp(-SteerVisual * Mathf.Abs(Speed) * 0.16f, -3.4f, 3.4f);
+        float targetPitch = Mathf.Clamp(-accel * 0.22f, -2.6f, 2.6f);
+        suspRoll = Mathf.Lerp(suspRoll, targetRoll, dt * 5.5f);
+        suspPitch = Mathf.Lerp(suspPitch, targetPitch, dt * 5f);
+        if (suspRoot != null)
+        {
+            float bob = Mathf.Sin(Time.time * 9f + transform.position.x) * 0.012f *
+                        Mathf.Clamp01(Mathf.Abs(Speed) / 12f);
+            suspRoot.localRotation = Quaternion.Euler(suspPitch, 0, suspRoll);
+            suspRoot.localPosition = new Vector3(0, bob, 0);
+        }
+        // Fumaca do escapamento conforme esforco
+        if (exhaust != null)
+        {
+            var emission = exhaust.emission;
+            float effort = Mathf.Clamp01(Mathf.Abs(accel) / 9f + Mathf.Abs(Speed) / 42f);
+            emission.rateOverTime = (Game.State == GameState.Menu) ? 0f : 3f + effort * 26f;
+        }
+        // Marcas de pneu em derrapagem (jogador e bots, pool reutilizado)
+        if (IsRacer && Mathf.Abs(Speed) > 8.5f &&
+            (HandbrakeOn || Mathf.Abs(SteerVisual) > 0.72f))
+            SkidMarks.Emit(transform);
     }
 
     void DrivePlayer(float dt)
@@ -335,6 +470,7 @@ public class Car : MonoBehaviour
         }
         SteerVisual = Mathf.Lerp(SteerVisual, steer, dt * 8f);
         bool handbrake = canDrive && (Input.GetKey(KeyCode.Space) || Pad.HandbrakeHeld);
+        HandbrakeOn = handbrake;
         BrakeLightOn = canDrive && (throttle < -0.05f || handbrake) && Speed > 0.5f;
         if (Fuel <= 0f && throttle > 0f) throttle = 0f;
         if (throttle > 0f) Speed += (Speed < 0f ? 20f : 10.5f) * throttle * dt;
@@ -377,7 +513,7 @@ public class Car : MonoBehaviour
         if (fuelCheckTimer > 0f) return;
         fuelCheckTimer = 1f;
         // Se da p/ terminar com o que tem, nao para.
-        if (RemainingDistance() * FuelPerMeter < Fuel - 5f) return;
+        if (RemainingDistance() * FuelPerMeter * 1.15f < Fuel - 2f) return; // da p/ terminar: nao para
         float distStation;
         Station st = NearestStation(out distStation);
         float rangeLeft = Fuel / FuelPerMeter;
@@ -502,6 +638,7 @@ public class Car : MonoBehaviour
         FollowRoute(dt, false);
     }
 
+    bool RaceStartedFlag() { return Game.RaceStarted; }
     void FollowRoute(float dt, bool toStation)
     {
         if (WpIndex >= Route.Count)
@@ -510,6 +647,25 @@ public class Car : MonoBehaviour
             else { Speed = Mathf.MoveTowards(Speed, 0f, 10f * dt); return; }
         }
         Vector3 wp = Route[WpIndex];
+        // Watchdog de progresso do corredor: sem avancar waypoint por 45s
+        // (circulando quarteirao / rastejando em fila eterna) reposiciona
+        // no waypoint atual. Nunca prende a corrida.
+        if (IsRacer && RaceStartedFlag())
+        {
+            if (WpIndex != lastWpSeen) { lastWpSeen = WpIndex; wpProgressTimer = 0f; }
+            else
+            {
+                wpProgressTimer += dt;
+                if (wpProgressTimer > 45f)
+                {
+                    wpProgressTimer = 0f;
+                    Vector3 dirP = wp - transform.position; dirP.y = 0f;
+                    if (dirP.magnitude < 1f) dirP = transform.forward;
+                    transform.position = wp + City.RightOf(dirP.normalized) * 3.1f + Vector3.up * 0.4f;
+                    Speed = CruiseSpeed * 0.5f;
+                }
+            }
+        }
         Vector3 to = wp - transform.position; to.y = 0f;
         float dist = to.magnitude;
         bool lastWp = WpIndex >= Route.Count - 1;
@@ -554,7 +710,7 @@ public class Car : MonoBehaviour
         if (inChicane) targetSpeed = Mathf.Min(targetSpeed, 6.5f);
         // Transito intenso: NPC anda bem devagar e forma fila; corredor tambem sente.
         if (City.InCongestion(transform.position))
-            targetSpeed = Mathf.Min(targetSpeed, IsTraffic ? 6.2f : 12.5f);
+            targetSpeed = Mathf.Min(targetSpeed, IsTraffic ? 7.6f : 16f);
         if (IsRacer) // IA respeita o limite da via (+15%, dentro da margem de 20%)
             targetSpeed = Mathf.Min(targetSpeed, City.SpeedLimitAt(transform.position) * 1.18f / 3.6f);
         if (Mathf.Abs(diff) > 35f) targetSpeed = 7f;
@@ -612,24 +768,60 @@ public class Car : MonoBehaviour
             if (other == this || other.IsAmbulance) continue;
             if (Vector3.Dot(transform.forward, other.Forward) < 0.5f) continue;
             Vector3 d = other.transform.position - transform.position;
-            if (d.magnitude < 8.5f && Vector3.Dot(transform.forward, d.normalized) > 0.72f)
-                targetSpeed = Mathf.Min(targetSpeed, Mathf.Max(0f, Mathf.Abs(other.Speed) - 1f));
+            float gap = other.CarType == "bus" ? 11.5f : other.CarType == "truck" ? 9.5f : 7.2f;
+            float ahead = Vector3.Dot(transform.forward, d);
+            float lateral = Mathf.Abs(Vector3.Dot(City.RightOf(transform.forward), d));
+            // Corredor ultrapassa a fila do transito: so freia de verdade
+            // bem perto do NPC (senao a fila do sinal prende a corrida).
+            if (IsRacer && other.IsTraffic && ahead > 4.5f) continue;
+            if (ahead > 0.5f && ahead < gap && lateral < 1.7f)
+                targetSpeed = Mathf.Min(targetSpeed, d.magnitude > gap * 0.62f ? Mathf.Max(2.2f, Mathf.Abs(other.Speed)) : Mathf.Max(0f, Mathf.Abs(other.Speed) - 1f));
         }
         // Anti-travamento: parado em fila/cone (sem ser sinal vermelho) ->
         // muda de faixa, desloca p/ o lado livre e retoma (nunca fica preso).
-        if (!stoppingAtRed && Mathf.Abs(Speed) < 0.8f && Game.RaceStarted &&
+        if (!stoppingAtRed && Mathf.Abs(Speed) < (IsRacer ? 2.6f : 1.6f) && Game.RaceStarted &&
             (targetSpeed < 0.8f || targetSpeed > 2f))
         {
             stuckTimer += dt;
-            if (stuckTimer > 3.5f)
+            if (stuckTimer > (IsRacer ? 5f : 3.5f))
             {
-                stuckTimer = 0f; laneFlipTimer = 9f;
-                Vector3 side = City.RightOf(transform.forward) * (laneFlipTimer > 0f ? -2.6f : 2.6f);
-                transform.position += side;
-                Speed = 4.5f;
+                stuckTimer = 0f; laneFlipTimer = 9f; stuckFlips++;
+                // NPC travado de vez longe do jogador: respawn adiante na
+                // propria rota (pool fora da visao - Claude/Gemini), sem
+                // deadlock eterno prendendo os corredores atras.
+                if (IsRacer && stuckFlips >= 4 && Route != null && WpIndex < Route.Count)
+                {
+                    // Corredor preso de verdade (fila eterna/entrada do posto
+                    // bloqueada): watchdog reposiciona no proximo waypoint da
+                    // rota. So dispara apos ~20s parado fora do sinal.
+                    stuckFlips = 0;
+                    Vector3 wpR = Route[WpIndex];
+                    Vector3 dirR = wpR - transform.position; dirR.y = 0f;
+                    if (dirR.magnitude < 1f) dirR = transform.forward;
+                    transform.position = wpR + City.RightOf(dirR.normalized) * 3.1f + Vector3.up * 0.4f;
+                    Speed = CruiseSpeed * 0.5f;
+                }
+                else if (IsTraffic && stuckFlips >= 3 && Game.Player != null &&
+                    Vector3.Distance(transform.position, Game.Player.transform.position) > 55f &&
+                    Route != null && Route.Count > 4)
+                {
+                    stuckFlips = 0;
+                    WpIndex = (WpIndex + 3) % Route.Count;
+                    Vector3 wp2 = Route[WpIndex];
+                    Vector3 dir2 = Route[(WpIndex + 1) % Route.Count] - wp2; dir2.y = 0f;
+                    transform.position = wp2 + City.RightOf(dir2.normalized) * 3.1f + Vector3.up * 0.4f;
+                    transform.rotation = Quaternion.Euler(0, Mathf.Atan2(dir2.x, dir2.z) * Mathf.Rad2Deg, 0);
+                    Speed = CruiseSpeed * 0.7f;
+                }
+                else
+                {
+                    Vector3 side = City.RightOf(transform.forward) * (laneFlipTimer > 0f ? -2.6f : 2.6f);
+                    transform.position += side;
+                    Speed = 4.5f;
+                }
             }
         }
-        else stuckTimer = 0f;
+        else { stuckTimer = 0f; if (Mathf.Abs(Speed) > 4f) stuckFlips = 0; }
         BrakeLightOn = targetSpeed < Speed - 1.2f && Speed > 1f;
         float accel = targetSpeed > Speed ? 8f : 15f;
         Speed = Mathf.MoveTowards(Speed, targetSpeed, accel * dt);
