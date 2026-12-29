@@ -76,6 +76,8 @@ public class CrosswalkPed
     public PersonRig Rig; public Vector3 From, To; public int State; // 0 esperando 1 atravessando 2 fim
     public bool Rewarded, Penalized; public float WaitTimer; public bool Prompted;
     public float RespawnTimer;
+    public string Bubble = ""; public float BubbleT; // balao de conversa (V5)
+    public int PhraseIdx;
 }
 
 public static class Peds
@@ -199,7 +201,6 @@ public static class Peds
         {
             var rig = BuildPerson(parent, spots2[i, 0], shirts[i % shirts.Length], new Color(0.2f, 0.2f, 0.25f), 0);
             rig.Go.transform.LookAt(new Vector3(spots2[i, 1].x, 0, spots2[i, 1].z));
-            U.Text(rig.Go.transform, "!", new Vector3(0, 2.7f, 0), 0.22f, new Color(1f, 0.8f, 0.1f), Quaternion.identity);
             Crosswalks.Add(new CrosswalkPed { Rig = rig, From = spots2[i, 0], To = spots2[i, 1] });
         }
     }
@@ -258,6 +259,13 @@ public static class Peds
         return true;
     }
 
+    static readonly string[] AskPhrases = { "Posso atravessar?", "Com licenca!", "Oi! Posso passar?", "Licenca, por favor!" };
+    // Balao do pedestre da faixa: pede / agradece / reclama. So perto (culling).
+    static void SetCrossBubble(CrosswalkPed cw, string txt, float seconds)
+    {
+        cw.Bubble = txt; cw.BubbleT = seconds;
+        cw.Rig.SetBubble(string.IsNullOrEmpty(txt) ? null : txt);
+    }
     public static void Tick(float dt)
     {
         var player = Game.Player;
@@ -371,6 +379,7 @@ public static class Peds
                 if (cw.RespawnTimer <= 0f && !r.Fallen)
                 {
                     cw.State = 0; cw.Rewarded = false; cw.Penalized = false; cw.WaitTimer = 0f;
+                    SetCrossBubble(cw, "", 0f);
                     r.Gone = false; r.Go.SetActive(true);
                     r.Go.transform.position = cw.From;
                     r.Go.transform.LookAt(new Vector3(cw.To.x, 0, cw.To.z));
@@ -388,6 +397,19 @@ public static class Peds
             {
                 r.Waving = distPlayer < 32f;
                 AnimateRig(r, 0f, dt);
+                // Balao pedindo passagem (so a ate 34 m; some longe p/ nao poluir)
+                cw.BubbleT -= dt;
+                if (distPlayer < 34f && !Game.Player.Finished)
+                {
+                    if (cw.BubbleT <= 0f)
+                    {
+                        cw.PhraseIdx++;
+                        SetCrossBubble(cw, AskPhrases[cw.PhraseIdx % AskPhrases.Length], 3.2f);
+                    }
+                }
+                else if (cw.Bubble != "") SetCrossBubble(cw, "", 0f);
+                if (cw.Bubble != "" && Game.CameraForBubbles != null)
+                    r.BillboardBubble(Game.CameraForBubbles);
                 if (distPlayer < 32f)
                 {
                     cw.Prompted = true; cw.WaitTimer += dt;
@@ -395,6 +417,7 @@ public static class Peds
                     if (!Game.OnFoot && Mathf.Abs(player.Speed) < 0.6f && distPlayer < 23f && Game.RaceStarted)
                     {
                         cw.State = 1; r.Waving = false;
+                        SetCrossBubble(cw, "Obrigado!", 3.5f);
                         if (!cw.Rewarded) { cw.Rewarded = true; Game.AddScore(Game.ScoreYield, "Deu passagem ao pedestre"); }
                     }
                     else if (cw.WaitTimer > 20f) { cw.State = 1; r.Waving = false; }
@@ -404,14 +427,23 @@ public static class Peds
                     {
                         cw.Penalized = true;
                         Game.AddScore(-40, "Nao deu passagem ao pedestre");
+                        SetCrossBubble(cw, "Ei! Quase me atropelou!", 4f);
                         cw.State = 1; r.Waving = false;
                     }
                 }
             }
             else if (cw.State == 1)
             {
+                cw.BubbleT -= dt;
+                if (cw.Bubble != "" && cw.BubbleT <= 0f) SetCrossBubble(cw, "", 0f);
+                if (cw.Bubble != "" && Game.CameraForBubbles != null)
+                    r.BillboardBubble(Game.CameraForBubbles);
                 Vector3 to = cw.To - r.Go.transform.position; to.y = 0;
-                if (to.magnitude < 0.6f) { cw.State = 2; cw.RespawnTimer = 28f; AnimateRig(r, 0, dt); }
+                if (to.magnitude < 0.6f)
+                {
+                    cw.State = 2; cw.RespawnTimer = 28f; AnimateRig(r, 0, dt);
+                    SetCrossBubble(cw, "", 0f);
+                }
                 else
                 {
                     r.Go.transform.position += to.normalized * 1.7f * dt;

@@ -121,6 +121,10 @@ public static class CorridaEditor
         {
             game.SetupOnFootShot();
         }
+        else if (shotMode == "ped")
+        {
+            game.SetupPedShot();
+        }
         else if (shotMode == "checkpoint")
         {
             game.SetupCheckpointShot();

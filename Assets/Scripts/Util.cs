@@ -68,6 +68,28 @@ public static class U
         tm.color = c; tm.fontStyle = FontStyle.Bold;
         return tm;
     }
+    // Pintura de carro: smoothness 0.55, metallic 0.15 (Gemini/Claude), cacheada.
+    static Dictionary<string, Material> paintMats = new Dictionary<string, Material>();
+    public static Material PaintMat(Color c)
+    {
+        string k = c.r + "," + c.g + "," + c.b;
+        Material m;
+        if (paintMats.TryGetValue(k, out m)) return m;
+        m = BaseMat(); m.color = c;
+        m.SetFloat("_Glossiness", 0.55f); m.SetFloat("_Metallic", 0.15f);
+        paintMats[k] = m; return m;
+    }
+    static Material glassMat;
+    public static Material GlassMat()
+    {
+        if (glassMat == null)
+        {
+            glassMat = BaseMat();
+            glassMat.color = new Color(0.1f, 0.16f, 0.24f);
+            glassMat.SetFloat("_Glossiness", 0.88f); glassMat.SetFloat("_Metallic", 0.25f);
+        }
+        return glassMat;
+    }
     // Textura de fachada com janelas (gerada por codigo).
     static Texture2D facade;
     static Dictionary<string, Material> facadeMats = new Dictionary<string, Material>();
@@ -78,17 +100,41 @@ public static class U
         if (facadeMats.TryGetValue(fk, out cached)) return cached;
         if (facade == null)
         {
-            facade = new Texture2D(128, 256);
-            for (int y = 0; y < 256; y++) for (int x = 0; x < 128; x++)
+            // Atlas de fachada V5 (Gemini+Claude): janelas com moldura e reflexo
+            // diagonal; 70% reflexo azulado, 20% apagadas, 10% acesas; base mais
+            // escura no terreo. 256x512 compartilhado por todos os predios.
+            facade = new Texture2D(256, 512);
+            var frnd = new System.Random(1234);
+            for (int wy = 0; wy < 16; wy++) for (int wx = 0; wx < 8; wx++)
             {
-                bool win = (x % 16 >= 3 && x % 16 <= 12) && (y % 16 >= 4 && y % 16 <= 12);
-                bool lit = win && ((x / 16 + y / 16 * 3) % 5 == 0);
-                facade.SetPixel(x, y, lit ? new Color(1f, 0.85f, 0.45f) : win ? new Color(0.16f, 0.24f, 0.34f) : Color.white);
+                double roll = frnd.NextDouble();
+                int kind = roll < 0.10 ? 2 : roll < 0.30 ? 1 : 0; // acesa/apagada/reflexo
+                for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++)
+                {
+                    int px = wx * 32 + x, py = wy * 32 + y;
+                    bool win = x >= 9 && x <= 22 && y >= 9 && y <= 24;
+                    bool frame = x >= 7 && x <= 24 && y >= 7 && y <= 26 && !win;
+                    Color c;
+                    if (frame) c = new Color(0.32f, 0.34f, 0.38f);
+                    else if (!win) c = wy == 0 ? new Color(0.82f, 0.82f, 0.84f) : Color.white;
+                    else if (kind == 2) c = new Color(1f, 0.88f, 0.5f);
+                    else if (kind == 1) c = new Color(0.14f, 0.2f, 0.28f);
+                    else
+                    {
+                        float diag = (x + y) / 64f;
+                        c = Color.Lerp(new Color(0.36f, 0.54f, 0.66f), new Color(0.62f, 0.78f, 0.9f), diag);
+                        if (Mathf.Abs(x - y) < 3) c = Color.Lerp(c, Color.white, 0.45f); // brilho diagonal
+                    }
+                    facade.SetPixel(px, py, c);
+                }
             }
             facade.Apply();
+            facade.wrapMode = TextureWrapMode.Repeat;
+            facade.filterMode = FilterMode.Trilinear;
+            facade.anisoLevel = 4;
         }
         var m = BaseMat();
-        m.mainTexture = facade; m.color = tint; m.SetFloat("_Glossiness", 0.1f);
+        m.mainTexture = facade; m.mainTextureScale = new Vector2(0.8f, 0.7f); m.color = tint; m.SetFloat("_Glossiness", 0.28f); m.SetFloat("_Metallic", 0.05f);
         facadeMats[fk] = m;
         return m;
     }

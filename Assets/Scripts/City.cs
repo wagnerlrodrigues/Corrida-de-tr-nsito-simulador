@@ -350,18 +350,50 @@ public static class City
 
     static Material RoadMat()
     {
-        var tex = new Texture2D(128, 128);
-        for (int y = 0; y < 128; y++) for (int x = 0; x < 128; x++)
+        // Asfalto V5: ruido procedural + remendos + faixas (textura compartilhada)
+        var tex = new Texture2D(256, 256);
+        var rr = new System.Random(77);
+        float[,] noise = new float[256, 256];
+        for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++) noise[x, y] = (float)rr.NextDouble();
+        for (int y = 0; y < 256; y++) for (int x = 0; x < 256; x++)
         {
-            Color c = new Color(0.23f, 0.23f, 0.26f);
-            if (x < 4 || x > 123) c = new Color(0.9f, 0.9f, 0.85f);
-            if (x >= 61 && x <= 66 && y < 64) c = new Color(0.95f, 0.8f, 0.25f);
-            if ((x + y) % 17 == 0) c *= 0.92f;
+            float n = (noise[x, y] + noise[(x + 1) % 256, y] + noise[x, (y + 1) % 256]) / 3f;
+            float v = 0.19f + n * 0.07f;
+            Color c = new Color(v, v, v + 0.02f);
+            if ((x > 150 && x < 215 && y > 40 && y < 95) || (x > 35 && x < 80 && y > 170 && y < 225))
+                c *= 0.82f; // remendo de asfalto
+            if (x < 7 || x > 248) c = new Color(0.88f, 0.88f, 0.84f);       // bordas
+            if (x >= 122 && x <= 133 && y < 128) c = new Color(0.95f, 0.78f, 0.22f); // faixa central
             tex.SetPixel(x, y, c);
         }
         tex.Apply(); tex.wrapMode = TextureWrapMode.Repeat;
+        tex.filterMode = FilterMode.Trilinear; tex.anisoLevel = 4;
         var m = U.BaseMat(); m.mainTexture = tex;
-        m.mainTextureScale = new Vector2(1f, 30f); m.SetFloat("_Glossiness", 0.05f);
+        m.mainTextureScale = new Vector2(1f, 30f); m.SetFloat("_Glossiness", 0.08f);
+        return m;
+    }
+    static Material walkMat;
+    static Material SidewalkMat(Color tint)
+    {
+        // Calcada com lajotas (grade 1 m) - textura unica, cor por distrito no tint
+        if (walkMat == null)
+        {
+            var tex = new Texture2D(128, 128);
+            var wr = new System.Random(31);
+            for (int y = 0; y < 128; y++) for (int x = 0; x < 128; x++)
+            {
+                bool joint = x % 32 < 2 || y % 32 < 2;
+                float v = 0.92f + (float)wr.NextDouble() * 0.08f;
+                tex.SetPixel(x, y, joint ? new Color(0.72f, 0.72f, 0.74f)
+                                         : new Color(v, v, v * 0.99f));
+            }
+            tex.Apply(); tex.wrapMode = TextureWrapMode.Repeat;
+            tex.filterMode = FilterMode.Trilinear; tex.anisoLevel = 4;
+            walkMat = U.BaseMat(); walkMat.mainTexture = tex;
+            walkMat.mainTextureScale = new Vector2(16f, 16f);
+            walkMat.SetFloat("_Glossiness", 0.05f);
+        }
+        var m = new Material(walkMat); m.color = tint;
         return m;
     }
     static Material ZebraMat()
@@ -372,6 +404,28 @@ public static class City
         tex.Apply();
         var m = U.BaseMat(); m.mainTexture = tex; m.SetFloat("_Glossiness", 0.05f);
         return m;
+    }
+    // Ceu gradiente procedural (horizonte quente -> azul no topo)
+    static void BuildSky()
+    {
+        var tex = new Texture2D(1, 256);
+        for (int y = 0; y < 256; y++)
+        {
+            float t = y / 255f;
+            Color c = t < 0.5f
+                ? Color.Lerp(new Color(0.98f, 0.9f, 0.78f), new Color(0.62f, 0.78f, 0.95f), t * 2f)
+                : Color.Lerp(new Color(0.5f, 0.7f, 0.94f), new Color(0.18f, 0.42f, 0.85f), (t - 0.5f) * 2f);
+            tex.SetPixel(0, y, c);
+        }
+        tex.Apply(); tex.wrapMode = TextureWrapMode.Clamp;
+        var sky = U.BaseMat();
+        sky.shader = Shader.Find("Skybox/Panoramic") != null ? Shader.Find("Skybox/Panoramic") : sky.shader;
+        if (sky.shader.name.Contains("Panoramic"))
+        {
+            sky.SetTexture("_MainTex", tex);
+            sky.SetFloat("_Exposure", 0.82f);
+            RenderSettings.skybox = sky;
+        }
     }
 
     public static void Build()
@@ -385,14 +439,21 @@ public static class City
         FloatLightCount = 0; FloatLightColliders = 0;
         var rnd = new System.Random(7);
 
-        RenderSettings.fog = true; RenderSettings.fogColor = new Color(0.75f, 0.85f, 0.95f);
-        RenderSettings.fogMode = FogMode.Linear; RenderSettings.fogStartDistance = 340f; RenderSettings.fogEndDistance = 1250f;
-        RenderSettings.ambientLight = new Color(0.78f, 0.8f, 0.84f);
-        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
-        QualitySettings.shadowDistance = 150f;
+        // Luz/ceu V5 (consenso Gemini+Claude+Codex): Trilight, sol quente,
+        // fog alinhado ao culling (esconde pop-in), sombras mais curtas/nitidas.
+        RenderSettings.fog = true; RenderSettings.fogColor = new Color(0.78f, 0.86f, 0.95f);
+        RenderSettings.fogMode = FogMode.Linear;
+        RenderSettings.fogStartDistance = 230f; RenderSettings.fogEndDistance = 680f;
+        RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
+        RenderSettings.ambientSkyColor = new Color(0.55f, 0.68f, 0.88f);
+        RenderSettings.ambientEquatorColor = new Color(0.72f, 0.68f, 0.6f);
+        RenderSettings.ambientGroundColor = new Color(0.36f, 0.34f, 0.3f);
+        QualitySettings.shadowDistance = 110f;
+        QualitySettings.shadowCascades = 2;
+        BuildSky();
         var sun = new GameObject("Sol").AddComponent<Light>();
-        sun.type = LightType.Directional; sun.intensity = 1.25f; sun.color = new Color(1f, 0.93f, 0.8f);
-        sun.shadows = LightShadows.Soft; sun.shadowStrength = 0.45f; sun.transform.rotation = Quaternion.Euler(52f, -38f, 0f);
+        sun.type = LightType.Directional; sun.intensity = 1.15f; sun.color = new Color(1f, 0.94f, 0.82f);
+        sun.shadows = LightShadows.Soft; sun.shadowStrength = 0.62f; sun.transform.rotation = Quaternion.Euler(50f, -32f, 0f);
 
         U.Box(Root, "Grama", new Vector3(0, -0.55f, 0), new Vector3(1700, 1, 1700), new Color(0.32f, 0.56f, 0.3f)); // colisor = chao dos carros
         for (int i = 0; i < 14; i++)
@@ -464,7 +525,15 @@ public static class City
                 : dist == 'I' ? new Color(0.52f, 0.5f, 0.48f)
                 : dist == 'M' ? new Color(0.66f, 0.6f, 0.55f)
                 : new Color(0.6f, 0.6f, 0.58f);
-            U.Box(Root, "Calcada", center + Vector3.up * 0.09f, new Vector3(63, 0.18f, 63), walkC, false);
+            var walk = U.Box(Root, "Calcada", center + Vector3.up * 0.09f, new Vector3(63, 0.18f, 63), walkC, false);
+            walk.GetComponent<Renderer>().sharedMaterial = SidewalkMat(walkC);
+            walk.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            // Meio-fio elevado nas 4 bordas do quarteirao (silhueta da rua)
+            Color curbC = new Color(0.78f, 0.78f, 0.8f);
+            U.Box(Root, "MeioFio", center + new Vector3(0, 0.16f, -31.7f), new Vector3(63.4f, 0.32f, 0.55f), curbC, false);
+            U.Box(Root, "MeioFio", center + new Vector3(0, 0.16f, 31.7f), new Vector3(63.4f, 0.32f, 0.55f), curbC, false);
+            U.Box(Root, "MeioFio", center + new Vector3(-31.7f, 0.16f, 0), new Vector3(0.55f, 0.32f, 63.4f), curbC, false);
+            U.Box(Root, "MeioFio", center + new Vector3(31.7f, 0.16f, 0), new Vector3(0.55f, 0.32f, 63.4f), curbC, false);
             bool isStation = false;
             for (int stI = 0; stI < stationBlocks.GetLength(0); stI++)
                 if (stationBlocks[stI, 0] == bx && stationBlocks[stI, 1] == bz) isStation = true;
@@ -527,6 +596,11 @@ public static class City
             var b = U.Box(Root, "TorreCentro", bp, new Vector3(22f, h, 22f), Color.white);
             b.GetComponent<Renderer>().sharedMaterial = U.FacadeMat(glass[rnd.Next(glass.Length)]);
             U.Box(Root, "Telhado", bp + Vector3.up * (h / 2f + 0.4f), new Vector3(23f, 0.8f, 23f), new Color(0.25f, 0.3f, 0.38f), false);
+            // Recuo no topo (silhueta menos caixa) + caixa de telhado
+            var setback = U.Box(Root, "RecuoTopo", bp + Vector3.up * (h / 2f + 2.6f), new Vector3(15f, 3.6f, 15f), Color.white);
+            setback.GetComponent<Renderer>().sharedMaterial = U.FacadeMat(glass[rnd.Next(glass.Length)]);
+            U.Box(Root, "CaixaTelhado", bp + new Vector3(4f, h / 2f + 5.2f, -3f), new Vector3(5f, 1.8f, 4f),
+                new Color(0.45f, 0.47f, 0.5f), false);
             if (q == 0) U.Cyl(Root, "Antena", bp + Vector3.up * (h / 2f + 3f), 0.12f, 5f, new Color(0.4f, 0.42f, 0.46f), false);
         }
         Tree(center + new Vector3(-26, 0, 24)); Tree(center + new Vector3(26, 0, -24));
@@ -633,9 +707,17 @@ public static class City
 
     static void Tree(Vector3 p)
     {
-        U.Cyl(Root, "Tronco", p + Vector3.up * 1.1f, 0.22f, 2.2f, new Color(0.45f, 0.3f, 0.18f));
-        U.Sph(Root, "Copa", p + Vector3.up * 3.4f, 1.7f, new Color(0.22f, 0.55f, 0.25f));
-        U.Sph(Root, "Copa2", p + new Vector3(0.9f, 2.7f, 0.4f), 1.15f, new Color(0.3f, 0.65f, 0.3f));
+        // Copa em 3 esferas de verdes variados + escala por posicao (Gemini/Claude)
+        float sc = 0.85f + (Mathf.Abs(Mathf.Sin(p.x * 12.9898f + p.z * 78.233f)) % 0.45f);
+        U.Cyl(Root, "Tronco", p + Vector3.up * 1.1f * sc, 0.2f, 2.2f * sc, new Color(0.42f, 0.28f, 0.17f));
+        Color[] greens = { new Color(0.18f,0.48f,0.22f), new Color(0.24f,0.58f,0.26f),
+                           new Color(0.32f,0.66f,0.3f), new Color(0.2f,0.52f,0.34f) };
+        int gi = Mathf.Abs((int)(p.x * 3f + p.z * 7f)) % greens.Length;
+        var c1 = U.Sph(Root, "Copa", p + Vector3.up * 3.5f * sc, 1.75f * sc, greens[gi]);
+        var c2 = U.Sph(Root, "Copa2", p + new Vector3(0.95f, 2.75f, 0.45f) * sc, 1.15f * sc, greens[(gi + 1) % greens.Length]);
+        var c3 = U.Sph(Root, "Copa3", p + new Vector3(-0.85f, 2.95f, -0.4f) * sc, 1.0f * sc, greens[(gi + 2) % greens.Length]);
+        c2.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        c3.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
     }
     static void Lamp(Vector3 p)
     {

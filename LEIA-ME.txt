@@ -1,4 +1,4 @@
-CORRIDA DE TRANSITO SIMULADOR - V4
+CORRIDA DE TRANSITO SIMULADOR - V5
 ==================================
 Nao vence quem chega primeiro: vence quem chega com MAIS PONTOS
 respeitando as leis de transito!
@@ -80,5 +80,32 @@ abastecem de verdade: desviam, descem e vao a bomba!
 
 SEMAFOROS: multa so ao cruzar a linha de parada da SUA pista
 no vermelho. O HUD mostra o estado do seu proximo sinal.
+
+NOVIDADES V5
+------------
+FIM SEM FARM: quem cruza a chegada CONGELA o placar (pode seguir
+dirigindo em modo livre, mas nenhum ponto muda). Quando o primeiro
+chega, comeca CONTAGEM FINAL de 90s no HUD; zerou, acabou p/ todos
+e quem nao terminou fica DNF com os pontos que tinha.
+
+BONUS DO SINAL UMA VEZ SO: pare de verdade no vermelho e atravesse
+no verde = +60, uma vez por ciclo. Parar-andar-parar nao repete;
+parar e furar nao ganha.
+
+SEM GASOLINA? TEM SAIDA: avisos em 25% e 10% com a distancia do
+posto. Zerou: (a) desca (F), va a pe a bomba, compre o GALAO (-30),
+volte carregando e despeje no carro com E (+35%); ou (b) chame o
+SOCORRO com T (controle: clique do analogico LS/L3): a picape
+laranja vem pelas ruas e entrega +40% por -150 pts. Bot sem
+gasolina chama socorro tambem. Pisca-alerta liga sem combustivel.
+
+PEDESTRE DA FAIXA FALA: balao pedindo passagem, agradecendo se voce
+parar e reclamando se passar sem esperar.
+
+VISUAL NOVO: luz/ceu/fog novos, asfalto com ruido e remendos,
+calcada de lajotas com meio-fio, fachadas com janelas de reflexo,
+arvores variadas e carros refeitos (hatch/sedan/van, vidro escuro,
+lataria brilhante, luz de freio e setas que piscam de verdade,
+pisca-alerta). HUD nao corta mais o texto do checkpoint.
 
 Boa corrida, motorista consciente!

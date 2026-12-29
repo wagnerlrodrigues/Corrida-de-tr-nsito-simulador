@@ -6,6 +6,56 @@ public enum GameState { Menu, Countdown, Racing, Paused, Dialogue, FuelGame, Fin
 
 // Regras, pontuacao, HUD, GPS, checkpoints, eventos e audio procedural.
 // Testes automatizados: -corridaTest fuel|race grava Builds/test-<modo>.log
+// Maquina de estados do bonus "parar no vermelho" (V5, anti-bonus-duplo).
+// Bonus SO quando: parou de verdade (>=1s, <0.5 m/s) antes da linha durante o
+// vermelho da SUA aproximacao E depois atravessou a linha no VERDE. Uma vez
+// por ciclo daquele semaforo/aproximacao. Parar-creep-parar nao repete; parar
+// e furar no vermelho nao ganha; ciclo novo (vermelho apos verde) libera de novo.
+// A chave antiga usava o indice global do ciclo e o vermelho atravessava a
+// virada do relogio -> bonus dobrado. Aqui o estado e por aproximacao.
+public class RedLightBonusTracker
+{
+    class Entry { public int State; public int LastLight = -1; public float StopT; }
+    // State: 0 nenhum, 1 esperando (parou no vermelho), 2 ja premiado neste ciclo, 3 invalidado (furou)
+    Dictionary<int, Entry> map = new Dictionary<int, Entry>();
+    // Retorna true no frame em que o bonus deve ser pago.
+    public bool Tick(int node, int approach, int light, bool stoppedBeforeLine, bool crossedLine, float dt)
+    {
+        int key = node * 4 + approach;
+        Entry e;
+        if (!map.TryGetValue(key, out e)) { e = new Entry(); map[key] = e; }
+        // Novo ciclo: vermelho comecando depois de verde/amarelo libera de novo.
+        if (light == 2 && e.LastLight != 2 && e.LastLight != -1 && e.State != 1)
+        { e.State = 0; e.StopT = 0f; }
+        e.LastLight = light;
+        if (light == 2 && stoppedBeforeLine && e.State == 0)
+        {
+            e.StopT += dt;
+            if (e.StopT >= 1.0f) e.State = 1; // parou de verdade por 1 s
+        }
+        // creep (andar um pouco e parar de novo) NAO zera o tempo parado:
+        // o tempo conta acumulado no mesmo vermelho, bonus uma vez so.
+        if (crossedLine)
+        {
+            if (e.State == 1 && light == 0) { e.State = 2; return true; }
+            if (e.State == 1 && light == 2) e.State = 3; // parou e depois furou: sem bonus
+            else if (e.State == 0 && light == 2) e.State = 3;
+        }
+        return false;
+    }
+    // Saiu da area da aproximacao sem atravessar: cancela a espera.
+    public void CancelWaitingExcept(int node, int approach)
+    {
+        int keep = node * 4 + approach;
+        foreach (var kv in map)
+            if (kv.Key != keep && kv.Value.State == 1) { kv.Value.State = 0; kv.Value.StopT = 0f; }
+    }
+    public int StateOf(int node, int approach)
+    {
+        Entry e; return map.TryGetValue(node * 4 + approach, out e) ? e.State : 0;
+    }
+}
+
 public class Game : MonoBehaviour
 {
     public static GameState State = GameState.Menu;
@@ -37,10 +87,18 @@ public class Game : MonoBehaviour
     float congestionTimer;
     HashSet<string> playerUsedEdges = new HashSet<string>(); float usedEdgeTimer;
     HashSet<int> redFineKeys = new HashSet<int>();
-    HashSet<int> redStopKeys = new HashSet<int>();
     Vector3 prevPlayerPos;
     int nextLightState = -1; float nextLightDist;
-    bool fuelWarned, fuelEmptyWarned;
+    bool fuelWarned, fuelWarned10, fuelEmptyWarned;
+    // Fim de corrida anti-farm (V5)
+    public const float FinalCountdownSeconds = 90f;
+    float finalCountdown = -1f; bool raceOver; string firstFinisher = "";
+    float finalCountdownOverride = -1f; // testes de corrida longa
+    // Galao + socorro (V5)
+    bool carryingCan; GameObject canVisual;
+    Car rescue; Car rescueTarget; int rescuePhase; float rescueTimer, rescueTotal, rescueStuckT;
+    Vector3 rescueStopPos; PersonRig rescueDriver;
+    public static Camera CameraForBubbles;
     // GPS
     List<Vector3> gpsRoute = new List<Vector3>(); float gpsTimer, gpsDist; Vector3 gpsNext;
     bool gpsToStation; Station gpsStation;
@@ -94,6 +152,7 @@ public class Game : MonoBehaviour
         cam.backgroundColor = new Color(0.55f, 0.75f, 0.95f);
         cam.farClipPlane = 1550f; cam.fieldOfView = 62f;
         camGo.AddComponent<AudioListener>();
+        CameraForBubbles = cam;
         cam.transform.position = new Vector3(-470f, 175f, -470f);
         cam.transform.LookAt(Vector3.zero);
         // Grade de largada (avenida oeste, virados p/ norte)
@@ -148,12 +207,12 @@ public class Game : MonoBehaviour
         else if (PlayerPrefs.GetInt("corrida_autostart", 0) == 1 || shotArg == "race") StartRace();
     }
 
-    Car SpawnCar(Vector3 pos, float yaw, Color color, string name, bool player, bool bot, bool traffic, bool ambulance = false)
+    Car SpawnCar(Vector3 pos, float yaw, Color color, string name, bool player, bool bot, bool traffic, bool ambulance = false, bool rescue = false)
     {
         var go = new GameObject(name);
         go.transform.position = pos; go.transform.rotation = Quaternion.Euler(0, yaw, 0);
         var car = go.AddComponent<Car>();
-        car.Init(player, bot, traffic, name, color, ambulance);
+        car.Init(player, bot, traffic, name, color, ambulance, rescue);
         AllCars.Add(car);
         return car;
     }
@@ -185,12 +244,14 @@ public class Game : MonoBehaviour
     // Aplica pontos e alimenta o extrato (ganhos x multas) de cada corredor.
     public static void Award(Car car, int delta)
     {
+        if (car.ScoreFrozen) return; // placar congelado pos-chegada (anti-farm)
         car.Points += delta;
         if (delta >= 0) car.Gains += delta; else car.Fines += -delta;
     }
     public static void AddScore(int delta, string reason)
     {
         var g = FindObjectOfType<Game>(); if (g == null) return;
+        if (Player.ScoreFrozen) return; // terminou: modo livre, nenhum ponto muda
         Award(Player, delta);
         if (delta < 0) g.cleanDist = 0f; // infracao quebra a sequencia limpa
         g.AddFeed((delta >= 0 ? "+" : "") + delta + " " + reason, delta >= 0 ? new Color(0.45f, 1f, 0.55f) : new Color(1f, 0.45f, 0.4f));
@@ -199,6 +260,7 @@ public class Game : MonoBehaviour
     }
     public static void BotScore(Car bot, int delta, string what)
     {
+        if (bot.ScoreFrozen) return;
         Award(bot, delta);
         var g = FindObjectOfType<Game>(); if (g != null && Mathf.Abs(delta) >= 75)
             g.AddFeed(bot.DriverName + " " + (delta >= 0 ? "+" : "") + delta + " (" + what + ")", new Color(0.8f, 0.82f, 0.9f));
@@ -251,21 +313,61 @@ public class Game : MonoBehaviour
             if (r.Finished || r.CheckpointIndex < City.Checkpoints.Length) continue;
             if (Vector3.Distance(r.transform.position, City.FinishPos) < 16f)
             {
-                r.Finished = true; r.FinishTime = raceTime;
                 int bonus = FinishBonus(raceTime);
-                Award(r, bonus);
-                AddFeed(r.DriverName + " chegou em " + FormatTime(raceTime) + "! (+" + bonus + ")",
+                Award(r, bonus); // bonus ANTES de congelar
+                r.Finished = true; r.FinishTime = raceTime; r.ScoreFrozen = true;
+                AddFeed(r.DriverName + " chegou em " + FormatTime(raceTime) + "! (+" + bonus + ") Placar congelado: " + r.Points,
                     r.IsPlayer ? new Color(0.45f, 1f, 0.55f) : new Color(0.85f, 0.9f, 1f));
                 if (TestMode != null) TestLog("FINISH " + r.DriverName + " t=" + raceTime.ToString("0.0") + " pts=" + r.Points + " refuels=" + r.RefuelCyclesCompleted);
-                if (r.IsPlayer && TestMode == null) { State = GameState.Finished; Fx(chimeClip); }
+                if (r.IsPlayer)
+                {
+                    flash = "VOCE TERMINOU! Placar final: " + Player.Points;
+                    flashC = new Color(0.45f, 1f, 0.55f); flashT = 4f;
+                    Fx(chimeClip);
+                    AddFeed("Modo livre: pode dirigir, mas nenhum ponto muda mais.", Color.white);
+                }
+                // Primeiro a chegar dispara a contagem final p/ os demais.
+                if (finalCountdown < 0f && !raceOver)
+                {
+                    finalCountdown = finalCountdownOverride > 0f ? finalCountdownOverride : FinalCountdownSeconds;
+                    firstFinisher = r.DriverName;
+                    AddFeed("CONTAGEM FINAL: " + Mathf.RoundToInt(finalCountdown) + "s p/ os demais terminarem!", new Color(1f, 0.85f, 0.4f));
+                    if (TestMode != null) TestLog("FINAL_COUNTDOWN_START first=" + firstFinisher + " seconds=" + finalCountdown.ToString("0"));
+                }
             }
         }
+        bool allFinished = true;
+        foreach (var r in racers) allFinished = allFinished && r.Finished;
+        if (allFinished && !raceOver) EndRace("todos terminaram");
+    }
+    void TickFinalCountdown(float dt)
+    {
+        if (raceOver || finalCountdown < 0f) return;
+        finalCountdown -= dt;
+        if (finalCountdown <= 0f)
+        {
+            finalCountdown = 0f;
+            EndRace("contagem final zerou");
+        }
+    }
+    void EndRace(string why)
+    {
+        if (raceOver) return;
+        raceOver = true;
+        var racers = new List<Car> { Player }; racers.AddRange(Bots);
+        foreach (var r in racers)
+            if (!r.Finished) { r.Dnf = true; r.ScoreFrozen = true; } // DNF: pontos que tinha, sem bonus
+        AddFeed("Fim da corrida (" + why + ")!", new Color(1f, 0.9f, 0.45f));
+        if (TestMode != null) TestLog("RACE_OVER why=" + why + " t=" + raceTime.ToString("0.0"));
+        State = GameState.Finished;
+        Fx(chimeClip);
     }
 
     // ---------- Acidente com baloes de discussao ----------
     public static void OnPlayerCrash(Car other, string objName)
     {
         var g = FindObjectOfType<Game>(); if (g == null || State != GameState.Racing || g.crashImmunity > 0f) return;
+        if (Player.Finished || Player.ScoreFrozen) return; // modo livre pos-chegada
         if (other == null && objName.StartsWith("Cone"))
         {
             Player.Speed *= 0.82f; // cone de obra: so perde velocidade
@@ -464,6 +566,7 @@ public class Game : MonoBehaviour
     public static void OnRunOver(PersonRig rig)
     {
         var g = FindObjectOfType<Game>(); if (g == null) return;
+        if (Player.Finished || Player.ScoreFrozen) return; // modo livre: sem evento/pontos
         AddScore(-300, "ATROPELOU um pedestre!");
         g.Fx(g.crashClip);
         if (g.ambulance != null)
@@ -762,7 +865,7 @@ public class Game : MonoBehaviour
         }
         if ((Input.GetKeyDown(KeyCode.G) || Pad.GpsDown) && State == GameState.Racing) ToggleGpsStation();
 
-        if (RaceStarted && State != GameState.Finished) raceTime += dt;
+        if (RaceStarted && !raceOver) raceTime += dt;
         crashImmunity -= dt; speedFineCd -= dt; noParkCd -= dt; sidewalkCd -= dt; congestionFeedCd -= dt;
 
         HandleOnFoot(dt);
@@ -772,8 +875,13 @@ public class Game : MonoBehaviour
             Rules(dt);
             UpdateGPS(dt);
             UpdateAmbulance(dt);
+            UpdateRescue(dt);
             CheckCheckpoints();
             CheckFinishes();
+            TickFinalCountdown(dt);
+            // Socorro pelo celular: T ou clique do analogico (LS/L3)
+            if ((Input.GetKeyDown(KeyCode.T) || Pad.RescueDown) && State == GameState.Racing)
+                CallRescue(Player);
         }
         if (Input.GetKeyDown(KeyCode.C) || Pad.CameraDown) { camMode = (camMode + 1) % 3; SnapCamera(); }
         if ((Input.GetKeyDown(KeyCode.H) || Pad.HornDown) && !OnFoot)
@@ -804,6 +912,7 @@ public class Game : MonoBehaviour
     void Rules(float dt)
     {
         if (!RaceStarted) return;
+        if (Player.Finished) { nextLightState = -1; PedPrompt = false; return; } // modo livre anti-farm
         Vector3 p = Player.transform.position;
         int limit = City.SpeedLimitAt(p);
         if (!OnFoot && Player.Kmh > limit * 1.2f) overTimer += dt; else overTimer = Mathf.Max(0f, overTimer - dt * 2f);
@@ -812,35 +921,40 @@ public class Game : MonoBehaviour
             AddScore(-35, "Multa por excesso de velocidade (" + Mathf.RoundToInt(Player.Kmh) + " km/h, limite " + limit + ")");
             speedFineCd = 7f; overTimer = 0f;
         }
-        // Semaforo: multa SO ao cruzar a linha de parada da SUA aproximacao no vermelho.
+        // Semaforo: multa SO ao cruzar a linha de parada da SUA aproximacao no
+        // vermelho. Bonus: maquina de estados (parou 1s no vermelho + atravessou
+        // no verde = +60 uma unica vez por ciclo; ver RedLightBonusTracker).
         if (!OnFoot)
         {
             int node, approach;
-            if (City.CrossedStopLine(prevPlayerPos, p, Player.Forward, Player.Speed, out node, out approach) &&
-                City.LightStateForApproach(node, approach) == 2)
+            bool crossed = City.CrossedStopLine(prevPlayerPos, p, Player.Forward, Player.Speed, out node, out approach);
+            if (crossed)
             {
-                int key = node * 4 + approach + City.LightCycleIndex() * 1000;
-                if (!redFineKeys.Contains(key))
+                int ls = City.LightStateForApproach(node, approach);
+                if (ls == 2)
                 {
-                    redFineKeys.Add(key);
-                    AddScore(-50, "Furou o sinal vermelho");
+                    int key = node * 4 + approach;
+                    if (!redFineKeys.Contains(key))
+                    {
+                        redFineKeys.Add(key);
+                        AddScore(-50, "Furou o sinal vermelho");
+                    }
                 }
+                if (Player.RedBonus.Tick(node, approach, ls, false, true, dt))
+                    AddScore(ScoreStopRed, "Parou no vermelho e atravessou no verde");
             }
-            // Bonus por parar no vermelho antes da linha + indicador p/ HUD
             int aNode, aApproach; float aDist;
             if (City.ApproachAhead(p, Player.Forward, 42f, out aNode, out aApproach, out aDist))
             {
                 nextLightState = City.LightStateForApproach(aNode, aApproach);
                 nextLightDist = aDist;
-                int key = aNode * 4 + aApproach + City.LightCycleIndex() * 1000;
-                if (nextLightState == 2 && Mathf.Abs(Player.Speed) < 0.6f && aDist > 1.5f && aDist < 15f &&
-                    !redStopKeys.Contains(key))
-                {
-                    redStopKeys.Add(key);
-                    AddScore(ScoreStopRed, "Parou no sinal vermelho");
-                }
+                if (nextLightState != 2) redFineKeys.Remove(aNode * 4 + aApproach);
+                Player.RedBonus.CancelWaitingExcept(aNode, aApproach);
+                Player.RedBonus.Tick(aNode, aApproach, nextLightState,
+                    nextLightState == 2 && Mathf.Abs(Player.Speed) < 0.5f && aDist > 1.5f && aDist < 15f,
+                    false, dt);
             }
-            else nextLightState = -1;
+            else { nextLightState = -1; Player.RedBonus.CancelWaitingExcept(-1, -1); }
         }
         else nextLightState = -1;
         // Estacionar em lugar proibido
@@ -910,16 +1024,41 @@ public class Game : MonoBehaviour
             string ek;
             if (!OnFoot && City.EdgeAt(p, out ek)) playerUsedEdges.Add(ek);
         }
-        // Gasolina
-        if (!fuelWarned && Player.Fuel < 28f)
+        // Gasolina: avisos em 25% e 10% com distancia do posto + opcoes se zerar
+        float distSt; var nearSt = Player.NearestStation(out distSt);
+        if (!fuelWarned && Player.Fuel < 25f)
         {
             fuelWarned = true;
-            AddFeed("Gasolina acabando! G / LB-L1: GPS ate o posto mais proximo", new Color(1f, 0.75f, 0.35f));
+            AddFeed("Gasolina em " + Mathf.RoundToInt(Player.Fuel) + "%! Posto mais proximo: ~" +
+                Mathf.RoundToInt(distSt) + " m (" + nearSt.Name + "). G/LB: GPS ate la",
+                new Color(1f, 0.75f, 0.35f));
+            Fx(beepClip);
+        }
+        if (!fuelWarned10 && Player.Fuel < 10f && Player.Fuel > 0f)
+        {
+            fuelWarned10 = true;
+            AddFeed("CRITICO: " + Mathf.RoundToInt(Player.Fuel) + "%! Posto a ~" + Mathf.RoundToInt(distSt) +
+                " m. Se acabar: galao a pe ou socorro [T/" + Pad.RescueLabel + "] (-150)",
+                new Color(1f, 0.5f, 0.35f));
             Fx(beepClip);
         }
         if (!fuelEmptyWarned && Player.Fuel <= 0f)
-        { fuelEmptyWarned = true; AddFeed("SEM GASOLINA! Desca (F) e va a um posto... ou empurre a sorte", new Color(1f, 0.4f, 0.35f)); }
-        if (Player.Fuel > 50f) { fuelWarned = false; fuelEmptyWarned = false; if (gpsToStation) ToggleGpsStation(); }
+        {
+            fuelEmptyWarned = true;
+            Player.HazardOn = true;
+            flash = "SEM GASOLINA!";
+            flashC = new Color(1f, 0.45f, 0.35f); flashT = 3f;
+            AddFeed("SEM GASOLINA! Opcoes: [F] descer e buscar GALAO no posto (" +
+                Mathf.RoundToInt(distSt) + " m) ou [T/" + Pad.RescueLabel + "] chamar SOCORRO (-150 pts)",
+                new Color(1f, 0.45f, 0.35f));
+            Fx(beepClip);
+        }
+        if (Player.Fuel > 50f)
+        {
+            fuelWarned = false; fuelWarned10 = false; fuelEmptyWarned = false;
+            Player.HazardOn = false;
+            if (gpsToStation) ToggleGpsStation();
+        }
     }
 
     // ---------- A pe / abastecimento do jogador ----------
@@ -946,16 +1085,216 @@ public class Game : MonoBehaviour
     public bool TryPumpInteract()
     {
         if (!OnFoot || driver == null) return false;
+        // Carregando galao perto do carro: despeja.
+        if (carryingCan && Vector3.Distance(driver.Go.transform.position, Player.transform.position) < 4.5f)
+            return PourCan();
         foreach (var st in City.Stations)
             if (Vector3.Distance(driver.Go.transform.position, st.PumpPos) < 3.4f)
             {
+                if (carryingCan)
+                { AddFeed("Voce ja esta com o galao - volte ao carro e aperte E p/ despejar", Color.white); return false; }
                 if (Vector3.Distance(Player.transform.position, st.ParkPos) < 12f)
                 { fuelStation = st; fuelMarker = 0f; fuelDir = 1f; State = GameState.FuelGame; return true; }
-                AddFeed("Estacione o carro na vaga amarela do posto primeiro", new Color(1f, 0.8f, 0.4f));
-                return false;
+                // Carro longe/sem gasolina: compra o GALAO e volta a pe.
+                return PickupCan(st);
             }
         return false;
     }
+    public bool PickupCan(Station st)
+    {
+        if (carryingCan || driver == null) return false;
+        carryingCan = true;
+        AddScore(-30, "Comprou galao de gasolina no " + st.Name);
+        // Galao visivel na mao do personagem
+        if (canVisual == null)
+        {
+            canVisual = U.Box(driver.Go.transform, "Galao", new Vector3(0.48f, 0.72f, 0.12f),
+                new Vector3(0.34f, 0.46f, 0.2f), new Color(0.9f, 0.25f, 0.15f), false);
+            U.Box(canVisual.transform, "AlcaGalao", new Vector3(0, 0.32f, 0),
+                new Vector3(0.26f, 0.08f, 0.08f), new Color(0.25f, 0.25f, 0.28f), false);
+        }
+        canVisual.SetActive(true);
+        AddFeed("Galao na mao! Volte ao carro a pe e aperte E p/ despejar (+35% de tanque)",
+            new Color(1f, 0.85f, 0.45f));
+        Fx(chimeClip);
+        if (TestMode != null) TestLog("CAN_PICKUP station=" + st.Name);
+        return true;
+    }
+    public bool PourCan()
+    {
+        if (!carryingCan) return false;
+        carryingCan = false;
+        if (canVisual != null) canVisual.SetActive(false);
+        Player.Fuel = Mathf.Min(100f, Player.Fuel + 35f);
+        Player.HazardOn = Player.Fuel <= 0f;
+        AddFeed("Despejou o galao: tanque em " + Mathf.RoundToInt(Player.Fuel) + "%. Bora!",
+            new Color(0.45f, 1f, 0.55f));
+        Fx(chimeClip);
+        if (TestMode != null) TestLog("CAN_POUR fuel=" + Player.Fuel.ToString("0"));
+        return true;
+    }
+    public bool CarryingCan { get { return carryingCan; } }
+
+    // ---------- Socorro (picape vem pelas ruas, -150 pts, +40% tanque) ----------
+    public bool CallRescue(Car target)
+    {
+        if (rescue != null || target == null || target.Finished) return false;
+        if (target.Fuel > 12f && TestMode == null)
+        {
+            if (target.IsPlayer) AddFeed("Socorro so com tanque critico (abaixo de 12%)", Color.white);
+            return false;
+        }
+        rescueTarget = target;
+        // Custo aplicado na entrega (se nao entregar, nao cobra)
+        Vector3 carPos = target.transform.position;
+        rescueStopPos = RoadPointNear(carPos, carPos + target.Forward * 10f);
+        int carNode = City.NearestNode(carPos);
+        int px = carNode % City.N, pz = carNode / City.N;
+        int[,] dirs = { {1,0}, {-1,0}, {0,1}, {0,-1} };
+        int spawnNode = carNode; float bestD = -1f;
+        for (int k = 0; k < 4; k++)
+        {
+            int vx = px + dirs[k, 0], vz = pz + dirs[k, 1];
+            if (vx < 0 || vx >= City.N || vz < 0 || vz >= City.N) continue;
+            int cand = City.NodeId(vx, vz);
+            float d = Vector3.Distance(City.NodePos(cand), carPos);
+            if (d > bestD) { bestD = d; spawnNode = cand; }
+        }
+        Vector3 spawn = (City.NodePos(spawnNode) + City.NodePos(carNode)) / 2f;
+        Vector3 toStop = rescueStopPos - spawn; toStop.y = 0;
+        if (toStop.sqrMagnitude > 0.01f) spawn += City.RightOf(toStop.normalized) * 3.1f;
+        float yaw = toStop.sqrMagnitude > 0.01f ? Mathf.Atan2(toStop.x, toStop.z) * Mathf.Rad2Deg : 0f;
+        rescue = SpawnCar(new Vector3(spawn.x, 0.4f, spawn.z), yaw, new Color(0.98f, 0.55f, 0.12f),
+            "Socorro", false, false, false, false, true);
+        rescue.Route = City.Route(spawn, City.NodePos(carNode));
+        rescue.WpIndex = 0;
+        rescue.AmbTarget = rescueStopPos;
+        rescue.AmbArrived = false; rescue.AmbDeparting = false;
+        rescuePhase = 0; rescueTimer = 0f; rescueTotal = 0f; rescueStuckT = 0f;
+        target.HazardOn = true;
+        AddFeed("Socorro a caminho de " + target.DriverName + " pelas ruas... (-150 pts na entrega)",
+            new Color(1f, 0.8f, 0.45f));
+        if (TestMode != null) TestLog("RESCUE_SPAWN target=" + target.DriverName + " pos=" + spawn.ToString("0.0"));
+        return true;
+    }
+    void EndRescue(string why)
+    {
+        if (rescueDriver != null) rescueDriver.Go.SetActive(false);
+        if (rescue != null) { AllCars.Remove(rescue); Destroy(rescue.gameObject); rescue = null; }
+        rescueTarget = null; rescuePhase = 0;
+        if (TestMode != null) TestLog("RESCUE_END t=" + rescueTotal.ToString("0.0") + " " + why);
+    }
+    void UpdateRescue(float dt)
+    {
+        // Bot sem gasolina e sem fase de abastecimento: chama socorro (visivel, com custo)
+        if (rescue == null && RaceStarted && !raceOver)
+            foreach (var bot in Bots)
+                if (!bot.Finished && bot.Fuel <= 0.5f &&
+                    (bot.Phase == FuelPhase.None || bot.Phase == FuelPhase.ToStation))
+                {
+                    bot.Phase = FuelPhase.None; bot.Speed = 0f; // para de rastejar: socorro vem
+                    if (CallRescue(bot)) break;
+                }
+        if (rescue == null) return;
+        rescueTimer += dt; rescueTotal += dt;
+        if (rescueTotal > 45f) // teto total: entrega forcada, nunca prende ninguem
+        {
+            if (rescuePhase < 2) DeliverRescueFuel("watchdog teto total");
+            EndRescue("watchdog teto total");
+            return;
+        }
+        if (rescuePhase == 0)
+        {
+            if (Mathf.Abs(rescue.Speed) < 0.7f &&
+                Vector3.Distance(rescue.transform.position, rescueStopPos) > 9f)
+            {
+                rescueStuckT += dt;
+                if (rescueStuckT > 4f)
+                {
+                    rescueStuckT = 0f;
+                    Vector3 back = rescueStopPos - rescue.transform.forward * 16f;
+                    rescue.transform.position = new Vector3(back.x, 0.4f, back.z);
+                    rescue.Route = new List<Vector3>(); rescue.WpIndex = 0;
+                    if (TestMode != null) TestLog("RESCUE_WATCHDOG reposicionou na rua");
+                }
+            }
+            else rescueStuckT = 0f;
+            if (rescue.AmbArrived || rescueTimer > 22f)
+            {
+                if (!rescue.AmbArrived)
+                {
+                    rescue.transform.position = new Vector3(rescueStopPos.x, 0.4f, rescueStopPos.z);
+                    rescue.AmbArrived = true; rescue.Speed = 0f;
+                    if (TestMode != null) TestLog("RESCUE_WATCHDOG prazo da chegada");
+                }
+                rescuePhase = 1; rescueTimer = 0f;
+                if (rescueDriver == null)
+                {
+                    rescueDriver = Peds.BuildPerson(City.Root, rescue.transform.position,
+                        new Color(0.98f, 0.55f, 0.12f), new Color(0.2f, 0.2f, 0.3f), 0);
+                    rescueDriver.IsDriver = true;
+                }
+                rescueDriver.Go.SetActive(true); rescueDriver.Gone = false; rescueDriver.Fallen = false;
+                Vector3 door = rescue.transform.position + rescue.transform.right * 1.9f;
+                rescueDriver.Go.transform.position = new Vector3(door.x, 0f, door.z);
+                AddFeed("Socorro chegou! Entregando combustivel...", new Color(1f, 0.85f, 0.5f));
+                if (TestMode != null) TestLog("RESCUE_ARRIVED t=" + rescueTotal.ToString("0.0"));
+            }
+        }
+        else if (rescuePhase == 1)
+        {
+            // Motorista do socorro vai ate o carro parado com o galao
+            Vector3 target = rescueTarget != null
+                ? rescueTarget.transform.position + rescueTarget.transform.right * 1.8f
+                : rescueStopPos;
+            bool arrived = WalkRigTo(rescueDriver, new Vector3(target.x, 0f, target.z), dt);
+            if ((arrived && rescueTimer > 1.2f) || rescueTimer > 8f)
+            {
+                DeliverRescueFuel("entrega concluida");
+                rescuePhase = 2; rescueTimer = 0f;
+                int node = City.NearestNode(rescue.transform.position);
+                int nx = node % City.N, nz = node / City.N;
+                int exitNode = City.NodeId(
+                    Mathf.Clamp(nx + (nx < City.N / 2 ? -2 : 2), 0, City.N - 1),
+                    Mathf.Clamp(nz + (nz < City.N / 2 ? -2 : 2), 0, City.N - 1));
+                rescue.Route = City.Route(rescue.transform.position, City.NodePos(exitNode));
+                rescue.WpIndex = 0;
+                rescue.AmbTarget = City.NodePos(exitNode);
+                rescue.AmbArrived = false; rescue.AmbDeparting = true;
+                if (rescueDriver != null) rescueDriver.Go.SetActive(false);
+            }
+        }
+        else if (rescuePhase == 2)
+        {
+            if (rescue.AmbArrived || rescueTimer > 16f ||
+                Vector3.Distance(rescue.transform.position, Player.transform.position) > 140f)
+                EndRescue("saiu de cena");
+        }
+    }
+    void DeliverRescueFuel(string why)
+    {
+        if (rescueTarget == null) return;
+        rescueTarget.Fuel = Mathf.Min(100f, rescueTarget.Fuel + 40f);
+        rescueTarget.HazardOn = false;
+        if (rescueTarget.IsPlayer)
+        {
+            AddScore(-150, "Socorro: combustivel entregue (+40% tanque)");
+            flash = "SOCORRO ENTREGUE! Tanque " + Mathf.RoundToInt(Player.Fuel) + "%";
+            flashC = new Color(0.5f, 1f, 0.6f); flashT = 2.5f;
+        }
+        else
+        {
+            BotScore(rescueTarget, -150, "socorro de combustivel");
+            AddFeed(rescueTarget.DriverName + " recebeu socorro (+40% tanque, -150 pts)", Color.white);
+            // Bot retoma o circuito
+            rescueTarget.BuildCircuitRoute(38f);
+        }
+        Fx(chimeClip);
+        if (TestMode != null) TestLog("RESCUE_DELIVERED target=" + rescueTarget.DriverName +
+            " fuel=" + rescueTarget.Fuel.ToString("0") + " " + why);
+    }
+    public bool RescueActive { get { return rescue != null; } }
+
     public void ResolveFuelMarker()
     {
         float fuelBefore = Player.Fuel;
@@ -1095,6 +1434,12 @@ public class Game : MonoBehaviour
     }
     void UpdateCamera(float dt)
     {
+        // FOV punch suave em alta velocidade (Gemini)
+        if (cam != null)
+        {
+            float targetFov = 62f + Mathf.Clamp01((Player.Kmh - 55f) / 25f) * 6f;
+            cam.fieldOfView = Mathf.Lerp(cam.fieldOfView, targetFov, dt * 2.5f);
+        }
         if (State == GameState.Dialogue && dlgA != null && dlgB != null)
         {
             Vector3 mid = (dlgA.Go.transform.position + dlgB.Go.transform.position) / 2f;
@@ -1206,7 +1551,11 @@ public class Game : MonoBehaviour
     void OnGUI()
     {
         EnsureStyles();
-        float W = Screen.width, H = Screen.height;
+        // Escala global da UI: layout desenhado p/ 1600x900, encolhe em janela
+        // menor sem cortar/sobrepor (bug do CHECKPOINT cortado no print dele).
+        float uiScale = Mathf.Clamp(Mathf.Min(Screen.width / 1600f, Screen.height / 900f), 0.62f, 1.05f);
+        GUI.matrix = Matrix4x4.Scale(new Vector3(uiScale, uiScale, 1f));
+        float W = Screen.width / uiScale, H = Screen.height / uiScale;
         if (State == GameState.Menu) { DrawMenu(W, H); return; }
         if (State == GameState.Calibrate) { DrawCalibrate(W, H); return; }
         DrawHUD(W, H);
@@ -1349,7 +1698,7 @@ public class Game : MonoBehaviour
             "quase sem repetir ruas. Obstaculos nas retas + multidao nas calcadas\n" +
             "dos bloqueios. Transito intenso no Centro/Av. Comercial (laranja no mapa).\n\n" +
             "TECLADO: W/S acelera/freia - A/D vira - Espaco freio de mao - H buzina\n" +
-            "C camera - F desce/sobe - E interage - G GPS p/ posto - Esc pausa\n" +
+            "C camera - F desce/sobe - E interage - G GPS p/ posto - T socorro - Esc pausa\n" +
             "A pe: WASD anda (Shift corre), J/clique soco (perde pontos!)\n\n" +
             "CONTROLE (Xbox / PlayStation / generico): analogico esquerdo vira/anda\n" +
             "Controle generico ou pedal invertido? Botao CALIBRAR CONTROLE (K) resolve.\n" +
@@ -1364,7 +1713,9 @@ public class Game : MonoBehaviour
             "chegar +" + ScoreFinishBase + " + bonus de tempo. Multas leves: velocidade (-35),\n" +
             "furar o vermelho da SUA pista (-50), calcada (-30), acidente (-50).\n" +
             "Atropelar continua pesado (-300 + ambulancia). Gasolina dura ~metade\n" +
-            "do circuito: pare num POSTO, desca, va a bomba e abasteca.";
+            "do circuito: pare num POSTO, desca, va a bomba e abasteca.\n" +
+            "Sem gasolina? Galao a pe no posto (-30, +35%) ou SOCORRO [T/LS-L3] (-150, +40%).\n" +
+            "Quem cruza a chegada congela o placar; contagem final de 90s p/ os demais.";
         Label(new Rect(bx, by, bw, 442), how, small, Color.white);
         if (GUI.Button(new Rect(W / 2f - 360, by + 464, 340, 58), "COMECAR A CORRIDA", btn)) StartRace();
         if (GUI.Button(new Rect(W / 2f + 20, by + 464, 340, 58), "CALIBRAR CONTROLE (K)", btn)) BeginCalibrate();
@@ -1389,7 +1740,7 @@ public class Game : MonoBehaviour
         for (int i = 0; i < racers.Count; i++)
         {
             var r = racers[i];
-            string cp = r.Finished ? "CHEGOU" : "CP " + Mathf.Min(r.CheckpointIndex + 1, City.Checkpoints.Length) + "/" + City.Checkpoints.Length;
+            string cp = r.Dnf ? "DNF" : r.Finished ? "CHEGOU" : "CP " + Mathf.Min(r.CheckpointIndex + 1, City.Checkpoints.Length) + "/" + City.Checkpoints.Length;
             Label(new Rect(W - 290, 54 + i * 28, 276, 28),
                 (i + 1) + ". " + r.DriverName + "  " + r.Points + "  " + cp,
                 mid, r.IsPlayer ? new Color(0.5f, 0.85f, 1f) : Color.white);
@@ -1397,32 +1748,35 @@ public class Game : MonoBehaviour
         // GPS: seta + distancia + destino
         Vector3 toNext = gpsNext - Player.transform.position; toNext.y = 0;
         float ang = Mathf.Atan2(toNext.x, toNext.z) * Mathf.Rad2Deg - camYaw;
-        Panel(new Rect(W / 2f - 120, 10, 240, 132), new Color(0, 0, 0, 0.45f));
-        var pivot = new Vector2(W / 2f, 46);
+        Panel(new Rect(W / 2f - 130, 10, 260, 146), new Color(0, 0, 0, 0.45f));
+        var pivot = new Vector2(W / 2f, 42);
         GUIUtility.RotateAroundPivot(ang, pivot);
         var oldCol = GUI.color;
         if (gpsToStation) GUI.color = new Color(1f, 0.62f, 0.15f);
-        GUI.DrawTexture(new Rect(W / 2f - 32, 14, 64, 64), arrowTex);
+        GUI.DrawTexture(new Rect(W / 2f - 26, 14, 52, 52), arrowTex);
         GUI.color = oldCol;
         GUIUtility.RotateAroundPivot(-ang, pivot);
+        GUI.matrix = Matrix4x4.Scale(new Vector3(
+            Mathf.Clamp(Mathf.Min(Screen.width / 1600f, Screen.height / 900f), 0.62f, 1.05f),
+            Mathf.Clamp(Mathf.Min(Screen.width / 1600f, Screen.height / 900f), 0.62f, 1.05f), 1f));
         var center = new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter };
         string destLabel = gpsToStation
             ? "GPS POSTO " + Mathf.RoundToInt(gpsDist) + " m"
             : (Player.CheckpointIndex < City.Checkpoints.Length
                 ? "CHECKPOINT " + (Player.CheckpointIndex + 1) + "/" + City.Checkpoints.Length
                 : "CHEGADA") + " - " + Mathf.RoundToInt(gpsDist) + " m";
-        Label(new Rect(W / 2f - 120, 80, 240, 28), destLabel, center,
+        Label(new Rect(W / 2f - 130, 76, 260, 30), destLabel, center,
             gpsToStation ? new Color(1f, 0.72f, 0.35f) : new Color(0.5f, 0.9f, 1f));
-        Label(new Rect(W / 2f - 120, 108, 240, 24), gpsToStation ? "[G/LB] voltar p/ corrida" : "[G/LB] GPS p/ posto",
+        Label(new Rect(W / 2f - 130, 110, 260, 24), gpsToStation ? "[G/LB] voltar p/ corrida" : "[G/LB] GPS p/ posto",
             new GUIStyle(small) { alignment = TextAnchor.MiddleCenter }, new Color(0.85f, 0.88f, 0.95f));
         // Indicador do proximo semaforo da sua aproximacao
         if (nextLightState >= 0 && State == GameState.Racing)
         {
             Color[] lc = { new Color(0.25f, 0.95f, 0.35f), new Color(1f, 0.78f, 0.1f), new Color(1f, 0.2f, 0.18f) };
             string[] ln = { "VERDE", "AMARELO", "VERMELHO" };
-            Panel(new Rect(W / 2f - 120, 148, 240, 40), new Color(0, 0, 0, 0.5f));
-            Panel(new Rect(W / 2f - 104, 156, 24, 24), lc[nextLightState]);
-            Label(new Rect(W / 2f - 72, 154, 190, 28),
+            Panel(new Rect(W / 2f - 130, 162, 260, 40), new Color(0, 0, 0, 0.5f));
+            Panel(new Rect(W / 2f - 114, 170, 24, 24), lc[nextLightState]);
+            Label(new Rect(W / 2f - 82, 168, 200, 28),
                 "Sinal " + ln[nextLightState] + " (" + Mathf.RoundToInt(nextLightDist) + " m)", mid, lc[nextLightState]);
         }
         // Bussola: rumo atual do carro/personagem
@@ -1453,6 +1807,18 @@ public class Game : MonoBehaviour
         if (PedPrompt && State == GameState.Racing && (Time.time * 2f) % 1f < 0.7f)
             Label(new Rect(0, H * 0.62f, W, 44), "PEDESTRE PEDINDO PASSAGEM! Pare e espere (+" + ScoreYield + ")",
                 new GUIStyle(big) { alignment = TextAnchor.MiddleCenter }, new Color(1f, 0.85f, 0.3f));
+        if (finalCountdown >= 0f && !raceOver && State == GameState.Racing)
+        {
+            Panel(new Rect(W / 2f - 260, 212, 520, 46), new Color(0.45f, 0.12f, 0.05f, 0.78f));
+            Label(new Rect(W / 2f - 260, 218, 520, 36),
+                "CONTAGEM FINAL: " + Mathf.CeilToInt(finalCountdown) + "s (" + firstFinisher + " chegou)",
+                new GUIStyle(big) { alignment = TextAnchor.MiddleCenter, fontSize = 27 },
+                new Color(1f, 0.88f, 0.45f));
+        }
+        if (Player.Finished && State == GameState.Racing)
+            Label(new Rect(0, H * 0.13f, W, 44),
+                "VOCE TERMINOU! Placar final: " + Player.Points + " (modo livre - pontos congelados)",
+                new GUIStyle(big) { alignment = TextAnchor.MiddleCenter }, new Color(0.5f, 1f, 0.6f));
         string prompt = ContextPrompt();
         if (prompt != "")
             Label(new Rect(0, H - 52, W, 36), prompt, new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter }, Color.white);
@@ -1463,14 +1829,19 @@ public class Game : MonoBehaviour
         if (State != GameState.Racing) return "";
         if (OnFoot)
         {
+            if (carryingCan && Vector3.Distance(driver.Go.transform.position, Player.transform.position) < 4.5f)
+                return "[E / " + Pad.ConfirmLabel + "] Despejar o galao no carro (+35%)";
             foreach (var st in City.Stations)
                 if (Vector3.Distance(driver.Go.transform.position, st.PumpPos) < 3.4f)
-                    return "[E / " + Pad.ConfirmLabel + "] Abastecer na bomba";
+                    return Vector3.Distance(Player.transform.position, st.ParkPos) < 12f
+                        ? "[E / " + Pad.ConfirmLabel + "] Abastecer na bomba"
+                        : "[E / " + Pad.ConfirmLabel + "] Comprar GALAO (-30) e voltar a pe ao carro";
             if (Vector3.Distance(driver.Go.transform.position, Player.transform.position) < 4.5f)
                 return "[F / " + Pad.BackLabel + "] Entrar no carro";
-            return "A pe: WASD anda - J soco - volte ao carro e aperte F";
+            return carryingCan ? "Carregando o galao: volte ao carro e aperte E p/ despejar"
+                : "A pe: WASD anda - J soco - volte ao carro e aperte F";
         }
-        if (Player.Fuel <= 0f) return "SEM GASOLINA! Aperte F, desca e procure um posto";
+        if (Player.Fuel <= 0f) return "SEM GASOLINA! [F/" + Pad.BackLabel + "] descer e buscar GALAO no posto  ou  [T/" + Pad.RescueLabel + "] SOCORRO (-150)";
         foreach (var st in City.Stations)
             if (Vector3.Distance(Player.transform.position, st.ParkPos) < 12f && Mathf.Abs(Player.Speed) < 2.5f)
                 return "Posto! Aperte [F / " + Pad.BackLabel + "] para descer e abastecer na bomba";
@@ -1559,6 +1930,8 @@ public class Game : MonoBehaviour
         GUI.DrawTexture(new Rect(pp.x - 10, pp.y - 10, 20, 20), arrowTex);
         GUI.color = oldCol;
         GUIUtility.RotateAroundPivot(-heading, pp);
+        float mmScale = Mathf.Clamp(Mathf.Min(Screen.width / 1600f, Screen.height / 900f), 0.62f, 1.05f);
+        GUI.matrix = Matrix4x4.Scale(new Vector3(mmScale, mmScale, 1f));
         // Rosa dos ventos / orientacao geografica nas bordas
         var card = new GUIStyle(mid) { fontSize = 17, alignment = TextAnchor.MiddleCenter };
         Label(new Rect(x + size / 2f - 14, y + 1, 28, 22), "N", card, new Color(1f, 0.45f, 0.4f));
@@ -1647,7 +2020,7 @@ public class Game : MonoBehaviour
             var r = racers[i];
             Label(new Rect(bx, by + 52 + i * 52, bw, 44),
                 (i + 1) + "o  " + r.DriverName + "   " + r.Points + " pts   " +
-                (r.Finished ? FormatTime(r.FinishTime) : "nao chegou") +
+                (r.Finished ? FormatTime(r.FinishTime) : r.Dnf ? "DNF (nao terminou)" : "nao chegou") +
                 "   (ganhos +" + r.Gains + " / multas -" + r.Fines + ")",
                 mid, r.IsPlayer ? new Color(0.5f, 0.85f, 1f) : Color.white);
         }
@@ -1705,6 +2078,7 @@ public class Game : MonoBehaviour
         RunPadTests();
         RunCheckpointObstacleTests();
         RunV4Tests();
+        RunV5Tests();
         State = GameState.Racing; RaceStarted = true; CanDrive = true;
         City.SetStartSignal(0);
         if (TestMode == "ambulance")
@@ -1781,6 +2155,7 @@ public class Game : MonoBehaviour
         else if (TestMode == "race")
         {
             Time.timeScale = 8f;
+            finalCountdownOverride = 300f; // simula corrida inteira; contagem de 90s e testada a parte
             Time.maximumDeltaTime = 0.5f;
             TestLog("RACE autodrive player cruise=" + Player.CruiseSpeed + " bots cruise=" +
                 Bots[0].CruiseSpeed + "/" + Bots[1].CruiseSpeed + "/" + Bots[2].CruiseSpeed);
@@ -1825,14 +2200,52 @@ public class Game : MonoBehaviour
                     TestAssert(bot.Fuel >= 95f && bot.RefuelCyclesCompleted >= 1,
                         "bot " + bot.DriverName + " abasteceu de verdade (15 -> " + bot.Fuel.ToString("0") +
                         ", ciclos=" + bot.RefuelCyclesCompleted + ") e voltou p/ rota");
+                // GALAO: carro sem gasolina longe do posto, motorista a pe na bomba
+                var st = City.Stations[0];
+                Player.transform.position = new Vector3(st.EntrancePos.x - 70f, 0.4f, st.EntrancePos.z - 3.1f);
+                Player.transform.rotation = Quaternion.Euler(0, 90f, 0);
+                Player.Speed = 0f; Player.Fuel = 0f;
+                ExitCar();
+                driver.Go.transform.position = new Vector3(st.PumpPos.x - 1.2f, 0f, st.PumpPos.z);
+                TestAssert(TryPumpInteract() && CarryingCan,
+                    "galao: comprou na bomba com o carro longe (balao/mao visivel)");
+                driver.Go.transform.position = Player.transform.position + Vector3.right * 1.8f;
+                TestAssert(TryPumpInteract() && !CarryingCan && Player.Fuel >= 34f,
+                    "galao: despejou no carro (0 -> " + Player.Fuel.ToString("0") + "%)");
+                EnterCar();
+                // SOCORRO do jogador: tanque zero, picape vem pelas ruas
+                Player.Fuel = 0f; Player.Speed = 0f;
+                int ptsBeforeRescue = Player.Points;
+                TestAssert(CallRescue(Player), "socorro: chamado pelo celular (T/LS)");
+                TestLog("RESCUE_TEST player ptsBefore=" + ptsBeforeRescue);
+                testStage = 2;
+            }
+            else if (testStage == 2 && Player.Fuel >= 39f)
+            {
+                TestAssert(Player.Fuel >= 39f, "socorro: entregou combustivel (0 -> " + Player.Fuel.ToString("0") + "%)");
+                // SOCORRO de bot sem gasolina (automatico, com custo)
+                var bot = Bots[0];
+                bot.Fuel = 0f; bot.Speed = 0f; bot.Phase = FuelPhase.None;
+                bot.transform.position = new Vector3(-266f, 0.4f, -41.1f);
+                bot.transform.rotation = Quaternion.Euler(0, 90f, 0);
+                int botPts = bot.Points;
+                TestLog("RESCUE_TEST bot ptsBefore=" + botPts);
+                testStage = 3; // UpdateRescue chama sozinho
+            }
+            else if (testStage == 3 && Bots[0].Fuel >= 39f)
+            {
+                TestAssert(Bots[0].Fuel >= 39f,
+                    "socorro: bot sem gasolina recebeu socorro (0 -> " + Bots[0].Fuel.ToString("0") + "%)");
                 FinishTest();
             }
-            else if (testSimTime > 240f)
+            else if (testSimTime > 480f)
             {
                 foreach (var bot in Bots)
                     TestLog("TIMEOUT bot " + bot.DriverName + " phase=" + bot.Phase + " fuel=" + bot.Fuel.ToString("0") +
                         " pos=" + bot.transform.position + " cycles=" + bot.RefuelCyclesCompleted);
-                TestAssert(false, "bots completaram abastecimento no prazo");
+                TestLog("TIMEOUT fuel stage=" + testStage + " playerFuel=" + Player.Fuel.ToString("0") +
+                    " rescueActive=" + RescueActive);
+                TestAssert(false, "abastecimento/galao/socorro no prazo");
                 FinishTest();
             }
         }
@@ -1856,6 +2269,11 @@ public class Game : MonoBehaviour
                 foreach (var bot in Bots)
                     TestAssert(bot.RefuelCyclesCompleted >= 1, "bot " + bot.DriverName + " abasteceu " + bot.RefuelCyclesCompleted + "x na corrida");
                 TestAssert(Player.RefuelCyclesCompleted >= 1, "jogador autodrive abasteceu " + Player.RefuelCyclesCompleted + "x");
+                int frozenPts = Player.Points;
+                AddScore(500, "tentativa de farm pos-chegada");
+                Award(Bots[0], 500);
+                TestAssert(Player.Points == frozenPts && Player.ScoreFrozen,
+                    "anti-farm: placar congelado apos a chegada (farm nao muda pontos)");
                 FinishTest();
             }
             else if (testSimTime > 1200f)
@@ -2035,6 +2453,97 @@ public class Game : MonoBehaviour
         TestAssert(extratoOk, "pontuacao: extrato ganhos x multas contabiliza certo");
     }
 
+    // Cena montada p/ screenshot: pedestre na faixa com balao pedindo passagem.
+    public void SetupPedShot()
+    {
+        foreach (var r in Peds.Rigs) if (r.Go != null) r.Go.SetActive(false);
+        var cw = Peds.Crosswalks[4]; // (152,-29.5) -> (152,-46.5)
+        cw.Rig.Go.SetActive(true); cw.Rig.Gone = false; cw.Rig.Fallen = false;
+        cw.Rig.Go.transform.position = cw.From;
+        cw.Rig.Go.transform.LookAt(new Vector3(cw.To.x, 0, cw.To.z));
+        cw.Rig.Waving = true;
+        Peds.AnimateRig(cw.Rig, 0f, 0.016f);
+        cw.Rig.SetBubble("Posso atravessar?");
+        Player.transform.position = new Vector3(136f, 0.4f, -41.1f);
+        Player.transform.rotation = Quaternion.Euler(0, 90f, 0);
+        cam.transform.position = new Vector3(139f, 4.2f, -53f);
+        cam.transform.LookAt(new Vector3(150f, 1.5f, -35f));
+        cw.Rig.BillboardBubble(cam);
+    }
+    // Testes V5: anti-farm/contagem final, bonus unico do sinal, baloes da faixa.
+    void RunV5Tests()
+    {
+        // --- Tracker do bonus: parar 1x, creep, furar, ciclo novo ---
+        var tr = new RedLightBonusTracker();
+        int awards = 0;
+        for (int i = 0; i < 12; i++) if (tr.Tick(10, 0, 2, true, false, 0.1f)) awards++; // parado 1.2s no vermelho
+        if (tr.Tick(10, 0, 0, false, true, 0.1f)) awards++;                              // atravessa no verde
+        TestAssert(awards == 1, "sinal V5: parar no vermelho e atravessar no verde = +60 uma vez");
+        if (tr.Tick(10, 0, 0, false, true, 0.1f)) awards++;
+        TestAssert(awards == 1, "sinal V5: atravessar de novo no mesmo ciclo nao repete");
+        var tr2 = new RedLightBonusTracker(); int a2 = 0;
+        for (int i = 0; i < 6; i++) tr2.Tick(11, 1, 2, true, false, 0.1f);   // para
+        for (int i = 0; i < 5; i++) tr2.Tick(11, 1, 2, false, false, 0.1f);  // creep (anda um pouco)
+        for (int i = 0; i < 8; i++) tr2.Tick(11, 1, 2, true, false, 0.1f);   // para de novo
+        if (tr2.Tick(11, 1, 0, false, true, 0.1f)) a2++;
+        TestAssert(a2 == 1, "sinal V5: parar-creep-parar no mesmo vermelho = uma vez so");
+        var tr3 = new RedLightBonusTracker(); int a3 = 0;
+        for (int i = 0; i < 12; i++) tr3.Tick(12, 2, 2, true, false, 0.1f);
+        if (tr3.Tick(12, 2, 2, false, true, 0.1f)) a3++; // fura no vermelho
+        TestAssert(a3 == 0, "sinal V5: parar e depois furar no vermelho = zero bonus");
+        var tr4 = new RedLightBonusTracker(); int a4 = 0;
+        for (int i = 0; i < 12; i++) tr4.Tick(13, 3, 2, true, false, 0.1f);
+        if (tr4.Tick(13, 3, 0, false, true, 0.1f)) a4++;
+        tr4.Tick(13, 3, 0, false, false, 0.1f);                              // verde
+        for (int i = 0; i < 12; i++) tr4.Tick(13, 3, 2, true, false, 0.1f);  // vermelho novo
+        if (tr4.Tick(13, 3, 0, false, true, 0.1f)) a4++;
+        TestAssert(a4 == 2, "sinal V5: ciclo novo do mesmo sinal pode premiar de novo");
+        var tr5 = new RedLightBonusTracker(); int a5 = 0;
+        for (int i = 0; i < 5; i++) tr5.Tick(14, 0, 2, true, false, 0.1f);   // so 0.5s parado
+        if (tr5.Tick(14, 0, 0, false, true, 0.1f)) a5++;
+        TestAssert(a5 == 0, "sinal V5: parada curta (<1s) nao ganha bonus");
+        // --- Placar congelado + contagem final + DNF ---
+        int p0 = Player.Points;
+        Player.ScoreFrozen = true;
+        Award(Player, 500); Award(Player, -500);
+        TestAssert(Player.Points == p0, "anti-farm: Award nao muda placar congelado");
+        Player.ScoreFrozen = false;
+        finalCountdown = 0.05f; firstFinisher = "Teste";
+        TickFinalCountdown(0.1f);
+        TestAssert(raceOver && Bots[0].Dnf && Bots[0].ScoreFrozen,
+            "contagem final: zerou -> corrida encerra, quem nao terminou = DNF congelado");
+        // restaura p/ a corrida de verdade/teste
+        raceOver = false; finalCountdown = -1f; State = GameState.Menu;
+        foreach (var b in Bots) { b.Dnf = false; b.ScoreFrozen = false; }
+        Player.Dnf = false; Player.ScoreFrozen = false;
+        TestAssert(FinalCountdownSeconds == 90f, "contagem final: 90s apos o primeiro chegar");
+        // --- Baloes do pedestre da faixa ---
+        bool wasStarted = RaceStarted; RaceStarted = true;
+        var cw = Peds.Crosswalks[0];
+        Player.transform.position = cw.From + new Vector3(14f, 0.4f, 3f);
+        Player.Speed = 5f;
+        Peds.Tick(0.1f);
+        TestAssert(cw.Rig.BubbleVisible, "balao faixa: pedindo passagem (\"" + cw.Bubble + "\")");
+        int ptsYield = Player.Points;
+        Player.transform.position = cw.From + new Vector3(10f, 0.4f, 3f);
+        Player.Speed = 0f;
+        Peds.Tick(0.1f);
+        TestAssert(cw.Bubble.Contains("Obrigado") && Player.Points == ptsYield + ScoreYield,
+            "balao faixa: agradece ao parar (+" + ScoreYield + ")");
+        Player.Points = ptsYield;
+        cw.State = 2; cw.RespawnTimer = 999f; cw.Rig.SetBubble(null);
+        var cw2 = Peds.Crosswalks[1];
+        Vector3 mid = (cw2.From + cw2.To) / 2f;
+        Player.transform.position = new Vector3(mid.x, 0.4f, mid.z);
+        Player.Speed = 6f;
+        Peds.Tick(0.1f);
+        TestAssert(cw2.Bubble.Contains("atropelou"),
+            "balao faixa: reclama ao passar sem esperar (\"" + cw2.Bubble + "\")");
+        Player.Points = ptsYield;
+        cw2.State = 2; cw2.RespawnTimer = 999f; cw2.Rig.SetBubble(null);
+        RaceStarted = wasStarted;
+        Player.Speed = 0f;
+    }
     // Testes puros da regra do semaforo usando a MESMA funcao do jogo.
     void RunLightTests()
     {
