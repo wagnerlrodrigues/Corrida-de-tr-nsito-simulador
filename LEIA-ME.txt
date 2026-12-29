@@ -138,5 +138,22 @@ TEXTOS SEM CORTE: HUD, menus, calibracao e tela final refeitos -
 painel cresce com o texto, nada cortado nem sobreposto, com acentos.
 Se algum texto ainda quebrar na sua tela, manda print!
 
+MONITORAMENTO DO PLAYTEST (prints + telemetria)
+-----------------------------------------------
+O jogo tira PRINT AUTOMATICO da tela inteira (com HUD) a cada
+20 segundos durante a corrida e salva em:
+  C:\Users\wagne\OneDrive\Imagens\CorridaTransito\
+  (sua pasta Imagens fica dentro do OneDrive)
+(arquivos corrida_AAAAMMDD_HHMMSS_NNN.png; mantem no maximo
+~200 prints, apagando os mais antigos). Na mesma pasta fica o
+telemetria.log, com FPS medio/minimo, posicao, velocidade,
+pontos, checkpoint, gasolina e os eventos da corrida a cada
+5 segundos - assim o Mestre acompanha seu playtest de longe,
+sem voce precisar mandar screenshot.
+Teclas: F9 = print manual agora; F10 = liga/desliga o print
+automatico (comeca LIGADO); F11 = liga/desliga o contador de
+FPS no cantinho do HUD (comeca LIGADO). Quando tirar print
+aparece um aviso discreto "Print salvo" no canto da tela.
+
 
 Boa corrida, motorista consciente!

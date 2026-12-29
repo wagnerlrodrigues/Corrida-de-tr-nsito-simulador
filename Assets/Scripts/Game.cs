@@ -73,6 +73,9 @@ public class Game : MonoBehaviour
     public const int ScoreCleanStreak = 75;
     public const int ScoreApologize = 75;
     public static string TestMode;
+    // Feed central (checkpoint, multa/bonus, abastecimento, acidente, fim...):
+    // a telemetria (Capture.cs) assina p/ registrar os eventos no log.
+    public static System.Action<string> FeedEvent;
     static string shotArg; static float shotTimer;
     static GameState prevState;
     Camera cam; int camMode;
@@ -302,6 +305,7 @@ public class Game : MonoBehaviour
     }
     void AddFeed(string txt, Color c)
     {
+        if (FeedEvent != null) FeedEvent(txt);
         feed.Add(txt); feedT.Add(6.5f); feedC.Add(c);
         while (feed.Count > 7) { feed.RemoveAt(0); feedT.RemoveAt(0); feedC.RemoveAt(0); }
     }
@@ -2171,6 +2175,7 @@ public class Game : MonoBehaviour
         RunV4Tests();
         RunV5Tests();
         RunV6Tests();
+        RunCaptureTests();
         State = GameState.Racing; RaceStarted = true; CanDrive = true;
         City.SetStartSignal(0);
         if (TestMode == "ambulance")
@@ -2523,6 +2528,46 @@ public class Game : MonoBehaviour
 
     // Testes da V4: distritos, semaforo flutuante, repeticao de rota,
     // congestionamento, multidao nos bloqueios, calcada e tabela de pontos.
+    // Captura/telemetria do playtest: nomes, limpeza e JSON (logica pura).
+    void RunCaptureTests()
+    {
+        var when = new System.DateTime(2026, 12, 29, 11, 30, 0);
+        string name = Capture.ShotFileName(when, 1);
+        TestAssert(name == "corrida_20261229_113000_001.png",
+            "capture: nome do print com data-hora e contador (" + name + ")");
+        TestAssert(Capture.IsOurShot(name) && Capture.ShotCounterOf(name) == 1,
+            "capture: reconhece o proprio print e le o contador");
+        TestAssert(!Capture.IsOurShot("foto_da_familia.png") &&
+                   !Capture.IsOurShot("corrida_2026.png") &&
+                   !Capture.IsOurShot("corrida_20261229_113000_1.png") &&
+                   !Capture.IsOurShot("corrida_20261229_113000_001.jpg"),
+            "capture: limpeza ignora arquivo que nao e print nosso");
+        var many = new System.Collections.Generic.List<string>();
+        for (int i = 1; i <= 205; i++)
+            many.Add(Capture.ShotFileName(when.AddSeconds(i), i));
+        many.Add("foto_da_familia.png");
+        var del = Capture.ShotsToDelete(many, Capture.MaxShots);
+        TestAssert(del.Count == 5 && del[0].EndsWith("_001.png") && del[4].EndsWith("_005.png"),
+            "capture: mantem ~200 prints, apaga os 5 mais antigos (del=" + del.Count + ")");
+        TestAssert(Capture.ShotsToDelete(many.GetRange(0, 10), Capture.MaxShots).Count == 0,
+            "capture: abaixo do teto nao apaga nada");
+        string line = Capture.TelemetryLine(when, 65.5f, 58.2f, 41f,
+            new Vector3(38f, 0.4f, -120f), 54f, 1250, 3, 8, 72f, "Racing", false, 7);
+        TestAssert(line.Contains("\"fps_media\":58.2") && line.Contains("\"fps_min\":41.0") &&
+                   line.Contains("\"pontos\":1250") && line.Contains("\"checkpoint\":3") &&
+                   line.Contains("\"gasolina\":72") && line.Contains("\"npc_perto\":7") &&
+                   line.StartsWith("{") && line.EndsWith("}"),
+            "capture: linha JSON de telemetria completa (" + line + ")");
+        string ev = Capture.EventLine(when, 10f, "Checkpoint \"3\" \\ ok");
+        TestAssert(ev.Contains("\\\"3\\\"") && ev.Contains("\\\\ ok"),
+            "capture: evento escapa aspas/barra no JSON");
+        TestAssert(Capture.DefaultCaptureDir().EndsWith(Capture.FolderName),
+            "capture: pasta de destino termina em " + Capture.FolderName +
+            " (" + Capture.DefaultCaptureDir() + ")");
+        TestAssert(Capture.AutoShots && Capture.ShowFps &&
+                   Capture.ShotInterval == 20f && Capture.LogInterval == 5f,
+            "capture: comeca ligado (print 20s, log 5s, FPS visivel; F9/F10/F11)");
+    }
     void RunV4Tests()
     {
         TestAssert(City.N == 10, "cidade: grade 10x10 cruzamentos");

@@ -23,6 +23,14 @@ Jogo de corrida em que **não vence quem chega primeiro — vence quem chega com
 - **Créditos das IAs do Wagner:** **Codex** (ordem materiais/luz→textos→props→probes/pós leve→efeitos→tráfego gradual, probes baked por distrito, tráfego 60–80 medindo, painel que cresce), **Claude** (Linear + Pós v2 ACES, bevel + Weighted Normal, smoothness calibrado, AO MSVO, pitch/roll em filho visual, NPC por distância, textos com escala/CalcHeight) e **Gemini** (silhueta/bevel primeiro, módulos de fachada, vidro opaco reflexivo, FOV dinâmico, marcas só derrapando, culling de NPC >200 m). Divergências de valores resolvidas por screenshot/performance. **ArtCraft** foi verificado: apps gratuitos em alpha sem uso headless claro e geração 3D por IA exige conta/créditos pagos — não usado; Blender + texturas por código fizeram o trabalho, sem gastar nada.
 - **Multiplayer real continua fora** — single-player contra 3 bots + tráfego NPC.
 
+## Prints e telemetria do playtest (monitoramento)
+
+Para o Mestre acompanhar o playtest remotamente (via SSH) sem o Wagner precisar mandar screenshot: o jogo salva **prints automáticos da tela inteira (com HUD) a cada 20 s durante a corrida** (mais um na largada) e um **log de telemetria** na pasta de **Imagens do usuário** (`Pictures\CorridaTransito`; no PC do Wagner, cuja pasta Imagens é redirecionada para o OneDrive: `C:\Users\wagne\OneDrive\Imagens\CorridaTransito\`):
+
+- Prints: `corrida_AAAAMMDD_HHMMSS_NNN.png` (ex.: `corrida_20261229_113000_001.png`); mantém no máximo ~200, apagando os mais antigos (só os do jogo, pelo padrão de nome).
+- `telemetria.log`: uma linha JSON a cada 5 s durante a corrida (hora, tempo de corrida, FPS médio/mínimo do intervalo, posição, km/h, pontos, checkpoint, gasolina %, estado, a pé ou dirigindo, NPCs próximos) e linhas de evento com hora (largada, checkpoint, multa/bônus, abastecimento, acidente, contagem final, fim de corrida — tudo que aparece no feed do HUD). Cada escrita é fechada na hora (flush), então dá para ler em tempo real.
+- Teclas: **F9** print manual agora · **F10** liga/desliga o print automático (começa ligado) · **F11** liga/desliga o contador **FPS** pequeno no canto superior esquerdo do HUD (começa ligado). Aviso discreto "Print salvo" no canto inferior esquerdo.
+
 ## Como abrir / jogar
 
 - **Build Windows:** rode `CorridaTransito.exe` (pasta `Builds/Windows` ou o zip entregue).
@@ -42,6 +50,9 @@ Jogo de corrida em que **não vence quem chega primeiro — vence quem chega com
 | E | Interagir (bomba de gasolina) |
 | G | Alternar GPS: rota da corrida ⇄ posto mais próximo |
 | T | Chamar SOCORRO de combustível (tanque crítico: +40%, -150 pts) |
+| F9 | Print manual (salva em `Pictures\CorridaTransito`) |
+| F10 | Liga/desliga print automático a cada 20 s (começa ligado) |
+| F11 | Liga/desliga contador de FPS no HUD (começa ligado) |
 | WASD (a pé) | Andar (Shift corre) |
 | J / clique (a pé) | Soco |
 | 1 / 2 / 3 | Escolhas no evento de acidente |
@@ -120,6 +131,7 @@ O build aceita `-corridaTest fuel|race|ambulance` (headless, grava `Builds/test-
 - `Assets/Scripts/Cars.cs` — carro do jogador, bots (com abastecimento completo), tráfego, ambulância
 - `Assets/Scripts/Peds.cs` — personagens, balões de fala, pedestres da calçada/faixa e multidão dos bloqueios
 - `Assets/Scripts/Pad.cs` — controle Xbox/PlayStation (detecção de layout, deadzone/curva, gatilhos, botões contextuais)
+- `Assets/Scripts/Capture.cs` — prints automáticos/manuais + telemetria do playtest em `Pictures\CorridaTransito` (F9/F10/F11, FPS no HUD, limpeza ~200 prints)
 - `Assets/Scripts/Game.cs` — regras, pontuação, HUD/minimapa/GPS, diálogo de acidente, testes, áudio procedural
 - `Assets/Editor/CorridaEditor.cs` — screenshots e build em batchmode
 
