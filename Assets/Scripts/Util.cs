@@ -57,6 +57,7 @@ public static class U
         Object.DestroyImmediate(go.GetComponent<Collider>());
         return go;
     }
+    static Material textMat;
     public static TextMesh Text(Transform parent, string txt, Vector3 pos, float size, Color c, Quaternion rot)
     {
         var go = new GameObject("Txt_" + txt);
@@ -66,7 +67,46 @@ public static class U
         tm.text = txt; tm.fontSize = 64; tm.characterSize = size;
         tm.anchor = TextAnchor.MiddleCenter; tm.alignment = TextAlignment.Center;
         tm.color = c; tm.fontStyle = FontStyle.Bold;
+        // Material da fonte ignora profundidade (ZTest Always): as duas
+        // faces do letreiro apareciam sobrepostas, uma espelhada. Forca
+        // teste de profundidade p/ a placa esconder a face de tras.
+        var mr = go.GetComponent<MeshRenderer>();
+        if (mr != null && mr.sharedMaterial != null)
+        {
+            if (textMat == null)
+            {
+                // GUI/Text Shader tem ZTest Always fixo; Sprites/Default
+                // testa profundidade e usa a textura/cor do vertice da fonte.
+                textMat = new Material(Shader.Find("Corrida/TextDepth"));
+                textMat.mainTexture = mr.sharedMaterial.mainTexture;
+            }
+            mr.sharedMaterial = textMat;
+        }
         return tm;
+    }
+    // Letreiro legivel dos DOIS lados (V6.1). Convencao do TextMesh: com
+    // rotacao identidade ele e lido corretamente por quem esta em -Z
+    // (sul) olhando p/ +Z; ou seja, a "frente" do texto aponta p/ rot*-Z.
+    // `pos` e o CENTRO da placa/painel e `surfaceOffset` a distancia do
+    // centro ate cada face do texto (metade da espessura + folga). Cria a
+    // face da frente em pos+frente*offset e a do verso girada 180 graus em
+    // pos-frente*offset: de costas le-se o verso correto, nunca o espelho
+    // da frente (bug do "POSTO" invertido no playtest).
+    public static void TextDouble(Transform parent, string txt, Vector3 pos, float size,
+        Color c, Quaternion rot, float surfaceOffset = 0.05f)
+    {
+        Vector3 front = rot * Vector3.back; // TextMesh le-se do lado -Z local
+        Text(parent, txt, pos + front * surfaceOffset, size, c, rot);
+        Text(parent, txt, pos - front * surfaceOffset, size, c,
+            rot * Quaternion.Euler(0f, 180f, 0f));
+    }
+    public static void TextFitDouble(Transform parent, string txt, Vector3 pos, float size,
+        Color c, Quaternion rot, float maxWidth, float surfaceOffset = 0.05f)
+    {
+        Vector3 front = rot * Vector3.back; // TextMesh le-se do lado -Z local
+        TextFit(parent, txt, pos + front * surfaceOffset, size, c, rot, maxWidth);
+        TextFit(parent, txt, pos - front * surfaceOffset, size, c,
+            rot * Quaternion.Euler(0f, 180f, 0f), maxWidth);
     }
     // Pintura de carro: smoothness 0.55, metallic 0.15 (Gemini/Claude), cacheada.
     static Dictionary<string, Material> paintMats = new Dictionary<string, Material>();

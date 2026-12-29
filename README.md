@@ -23,13 +23,20 @@ Jogo de corrida em que **não vence quem chega primeiro — vence quem chega com
 - **Créditos das IAs do Wagner:** **Codex** (ordem materiais/luz→textos→props→probes/pós leve→efeitos→tráfego gradual, probes baked por distrito, tráfego 60–80 medindo, painel que cresce), **Claude** (Linear + Pós v2 ACES, bevel + Weighted Normal, smoothness calibrado, AO MSVO, pitch/roll em filho visual, NPC por distância, textos com escala/CalcHeight) e **Gemini** (silhueta/bevel primeiro, módulos de fachada, vidro opaco reflexivo, FOV dinâmico, marcas só derrapando, culling de NPC >200 m). Divergências de valores resolvidas por screenshot/performance. **ArtCraft** foi verificado: apps gratuitos em alpha sem uso headless claro e geração 3D por IA exige conta/créditos pagos — não usado; Blender + texturas por código fizeram o trabalho, sem gastar nada.
 - **Multiplayer real continua fora** — single-player contra 3 bots + tráfego NPC.
 
+## V6.1 — correções do playtest real (2026-12-29)
+
+- **HUD sem sobreposição:** contador FPS saiu de cima do painel PONTOS e foi para cima do minimapa, com fundo próprio; painel do GPS refeito com seta menor à esquerda e texto em faixa própria (a causa era `RotateAroundPivot` ignorar a escala global da UI e deslocar a seta sobre o texto — corrigido também na bússola/minimapa).
+- **Letreiros legíveis dos dois lados:** posto, lojas, distritos, placas, checkpoint/chegada, ambulância e socorro ganharam face frente/verso corretas (`U.TextDouble`); nada de texto espelhado de costas.
+- **Bots disputáveis:** perfis humanos por piloto (aceleração/freada/curva/limite da via/erro de rota), freada antecipada no vermelho, eventos sintéticos bem mais raros, bot também paga acidente, parar no vermelho +60 → **+30** e chegada +500 → **+250 + bônus de tempo até +150**. Meta provada em simulação: bots ~10–12 min e ~1.800–2.300 pts; humano cuidadoso consegue vencer, descuidado fica atrás.
+- **Print sem engasgo:** captura leve em JPEG qualidade 75, largura máxima 1280 px, `AsyncGPUReadback` e escrita em thread separada (antes PNG tela cheia síncrono derrubava o FPS mínimo para ~10 no segundo do print). HUD continua legível; fallback PNG se o readback não estiver disponível.
+
 ## Prints e telemetria do playtest (monitoramento)
 
-Para o Mestre acompanhar o playtest remotamente (via SSH) sem o Wagner precisar mandar screenshot: o jogo salva **prints automáticos da tela inteira (com HUD) a cada 20 s durante a corrida** (mais um na largada) e um **log de telemetria** na pasta de **Imagens do usuário** (`Pictures\CorridaTransito`; no PC do Wagner, cuja pasta Imagens é redirecionada para o OneDrive: `C:\Users\wagne\OneDrive\Imagens\CorridaTransito\`):
+Para o Mestre acompanhar o playtest remotamente (via SSH) sem o Wagner precisar mandar screenshot: o jogo salva **prints automáticos da tela inteira (com HUD, JPEG leve de até 1280 px) a cada 20 s durante a corrida** (mais um na largada) e um **log de telemetria** na pasta de **Imagens do usuário** (`Pictures\CorridaTransito`; no PC do Wagner, cuja pasta Imagens é redirecionada para o OneDrive: `C:\Users\wagne\OneDrive\Imagens\CorridaTransito\`):
 
-- Prints: `corrida_AAAAMMDD_HHMMSS_NNN.png` (ex.: `corrida_20261229_113000_001.png`); mantém no máximo ~200, apagando os mais antigos (só os do jogo, pelo padrão de nome).
+- Prints: `corrida_AAAAMMDD_HHMMSS_NNN.jpg` (ex.: `corrida_20261229_113000_001.jpg`; prints PNG antigos continuam contando); mantém no máximo ~200, apagando os mais antigos (só os do jogo, pelo padrão de nome).
 - `telemetria.log`: uma linha JSON a cada 5 s durante a corrida (hora, tempo de corrida, FPS médio/mínimo do intervalo, posição, km/h, pontos, checkpoint, gasolina %, estado, a pé ou dirigindo, NPCs próximos) e linhas de evento com hora (largada, checkpoint, multa/bônus, abastecimento, acidente, contagem final, fim de corrida — tudo que aparece no feed do HUD). Cada escrita é fechada na hora (flush), então dá para ler em tempo real.
-- Teclas: **F9** print manual agora · **F10** liga/desliga o print automático (começa ligado) · **F11** liga/desliga o contador **FPS** pequeno no canto superior esquerdo do HUD (começa ligado). Aviso discreto "Print salvo" no canto inferior esquerdo.
+- Teclas: **F9** print manual agora · **F10** liga/desliga o print automático (começa ligado) · **F11** liga/desliga o contador **FPS** pequeno acima do minimapa (começa ligado). Aviso discreto "Print salvo" no canto inferior esquerdo.
 
 ## Como abrir / jogar
 
@@ -92,11 +99,11 @@ Cidade em grade **10×10 cruzamentos** (ruas a cada 76 m, ~684 m de lado) dividi
 | Ação | Pontos |
 |---|---|
 | Passar em checkpoint | +100 |
-| Parar no sinal vermelho (antes da linha) | +60 |
+| Parar no sinal vermelho (antes da linha) | +30 |
 | Dar passagem ao pedestre na faixa | +100 |
 | Abastecer no posto | +50 |
 | Direção exemplar (600 m sem infração) | +75 |
-| Chegar ao fim | +500 + bônus de tempo (até +300) |
+| Chegar ao fim | +250 + bônus de tempo (até +150) |
 | Pedir desculpas no acidente | +75 |
 | Excesso de velocidade (acima do limite + 20% por ~1s) | −35 |
 | Furar o sinal vermelho **da sua aproximação** | −50 |
@@ -122,7 +129,7 @@ Os bots pontuam pela **mesma tabela**. A tela final mostra o **extrato** de cada
 
 ## Testes automatizados
 
-O build aceita `-corridaTest fuel|race|ambulance` (headless, grava `Builds/test-<modo>.log` com PASS/FAIL): regra do semáforo nas 4 aproximações, lógica de controle/calibração com valores simulados, checkpoints sem colisor, obstáculos na rota e postos alcançáveis, **distritos (6 ambientes), semáforos flutuantes (400 ícones, zero colisor), repetição de rota <10%, congestionamento (NPCs nas zonas), multidão nos bloqueios, regra da calçada, tabela/extrato de pontuação**, ciclo completo de abastecimento do jogador e dos 3 bots, atropelamento com ambulância e a corrida inteira em autodrive (tempo, checkpoints, abastecimentos e **placares finais positivos**).
+O build aceita `-corridaTest fuel|ambulance|racecareful|racecareful2|racecareless` (com `-corridaSeed N` p/ eventos reproduzíveis) (headless, grava `Builds/test-<modo>.log` com PASS/FAIL): regra do semáforo nas 4 aproximações, lógica de controle/calibração com valores simulados, checkpoints sem colisor, obstáculos na rota e postos alcançáveis, **distritos (6 ambientes), semáforos flutuantes (400 ícones, zero colisor), repetição de rota <10%, congestionamento (NPCs nas zonas), multidão nos bloqueios, regra da calçada, tabela/extrato de pontuação**, ciclo completo de abastecimento do jogador e dos 3 bots, atropelamento com ambulância e a corrida inteira em autodrive (tempo, checkpoints, abastecimentos e **placares finais positivos**).
 
 ## Estrutura do código
 

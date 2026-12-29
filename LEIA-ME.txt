@@ -1,4 +1,4 @@
-CORRIDA DE TRANSITO SIMULADOR - V6
+CORRIDA DE TRANSITO SIMULADOR - V6.1
 ==================================
 Nao vence quem chega primeiro: vence quem chega com MAIS PONTOS
 respeitando as leis de transito!
@@ -63,9 +63,9 @@ de TRANSITO INTENSO. O HUD mostra seu rumo (N, NE, L, SE...).
 
 PONTUACAO NOVA - RECOMPENSA MAIOR (comeca com 1000 pontos)
 ----------------------------------------------------------
-Checkpoint +100 | parar no vermelho +60 | dar passagem +100
+Checkpoint +100 | parar no vermelho +30 | dar passagem +100
 Abastecer +50 | 600 m sem infracao +75 (direcao exemplar!)
-Chegar +500 + bonus de tempo | pedir desculpas +75
+Chegar +250 + bonus de tempo | pedir desculpas +75
 Multas leves: velocidade -35 | furar o vermelho da SUA pista
 -50 | calcada -30 | acidente -50 | proibido estacionar -30
 Atropelar continua pesado: -300 (ambulancia vem pelas ruas,
@@ -89,7 +89,7 @@ chega, comeca CONTAGEM FINAL de 90s no HUD; zerou, acabou p/ todos
 e quem nao terminou fica DNF com os pontos que tinha.
 
 BONUS DO SINAL UMA VEZ SO: pare de verdade no vermelho e atravesse
-no verde = +60, uma vez por ciclo. Parar-andar-parar nao repete;
+no verde = +30, uma vez por ciclo. Parar-andar-parar nao repete;
 parar e furar nao ganha.
 
 SEM GASOLINA? TEM SAIDA: avisos em 25% e 10% com a distancia do
@@ -138,13 +138,27 @@ TEXTOS SEM CORTE: HUD, menus, calibracao e tela final refeitos -
 painel cresce com o texto, nada cortado nem sobreposto, com acentos.
 Se algum texto ainda quebrar na sua tela, manda print!
 
+CORRECOES V6.1 (do seu playtest monitorado)
+-----------------------------------------------
+- FPS saiu de cima do painel de pontos (agora fica acima do mapa).
+- Seta do GPS nao cobre mais o texto do checkpoint.
+- Letreiros (POSTO, lojas, distritos, checkpoint) leem certo dos
+  DOIS lados - nada de texto espelhado de costas.
+- Bots rebalanceados: pilotam mais humano, terminam em ~10-12 min
+  com ~1800-2300 pontos. Dirigindo bem da pra vencer; descuidado
+  fica atras. Parar no vermelho agora vale +30 e chegar +250
+  (+ bonus de tempo), pra ninguem disparar no placar.
+- Print automatico leve (JPEG menor, sem travar): nao deve mais
+  derrubar o FPS no segundo da foto.
+
 MONITORAMENTO DO PLAYTEST (prints + telemetria)
 -----------------------------------------------
 O jogo tira PRINT AUTOMATICO da tela inteira (com HUD) a cada
 20 segundos durante a corrida e salva em:
   C:\Users\wagne\OneDrive\Imagens\CorridaTransito\
   (sua pasta Imagens fica dentro do OneDrive)
-(arquivos corrida_AAAAMMDD_HHMMSS_NNN.png; mantem no maximo
+(arquivos corrida_AAAAMMDD_HHMMSS_NNN.jpg, JPEG leve de ate
+1280 px p/ nao engasgar o FPS; mantem no maximo
 ~200 prints, apagando os mais antigos). Na mesma pasta fica o
 telemetria.log, com FPS medio/minimo, posicao, velocidade,
 pontos, checkpoint, gasolina e os eventos da corrida a cada
@@ -152,7 +166,7 @@ pontos, checkpoint, gasolina e os eventos da corrida a cada
 sem voce precisar mandar screenshot.
 Teclas: F9 = print manual agora; F10 = liga/desliga o print
 automatico (comeca LIGADO); F11 = liga/desliga o contador de
-FPS no cantinho do HUD (comeca LIGADO). Quando tirar print
+FPS acima do minimapa (comeca LIGADO). Quando tirar print
 aparece um aviso discreto "Print salvo" no canto da tela.
 
 

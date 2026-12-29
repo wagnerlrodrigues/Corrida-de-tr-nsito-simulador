@@ -71,8 +71,9 @@ public static class CorridaEditor
         string[] args = System.Environment.GetCommandLineArgs();
         for (int i = 0; i < args.Length - 1; i++)
             if (args[i] == "-shotMode") mode = args[i + 1];
-        PlayerPrefs.SetInt("corrida_autostart", mode == "race" ? 1 : 0);
-        PlayerPrefs.SetInt("corrida_autodrive", mode == "race" ? 1 : 0);
+        bool playRace = mode == "race" || mode == "hud";
+        PlayerPrefs.SetInt("corrida_autostart", playRace ? 1 : 0);
+        PlayerPrefs.SetInt("corrida_autodrive", playRace ? 1 : 0);
         PlayerPrefs.Save();
         EditorSceneManager.OpenScene("Assets/Scenes/Main.unity");
         captured = false; frames = 0; startTime = EditorApplication.timeSinceStartup;
@@ -85,7 +86,7 @@ public static class CorridaEditor
         if (!EditorApplication.isPlaying) return;
         frames++;
         double elapsed = EditorApplication.timeSinceStartup - startTime;
-        double wait = mode == "race" ? 16.0 : 3.0;
+        double wait = mode == "race" ? 16.0 : mode == "hud" ? 9.0 : 3.0;
         if (!captured && (elapsed > wait || frames > 2500))
         {
             captured = true;
@@ -175,6 +176,10 @@ public static class CorridaEditor
         else if (shotMode == "traffic" || shotMode == "carclose" || shotMode == "station")
         {
             game.SetupV6Shot(shotMode);
+        }
+        else if (shotMode.StartsWith("sign") || shotMode.StartsWith("shop") || shotMode.StartsWith("cp"))
+        {
+            game.SetupSignShot(shotMode);
         }
         else // city: vista da cidade maior a partir da avenida do Centro
         {

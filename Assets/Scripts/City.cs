@@ -13,6 +13,7 @@ public class CongestionZone { public string Name; public Vector3 Center; public 
 
 public static class City
 {
+    public static int EventSeedOverride = -1; // testes de balanceamento reproduziveis
     public const int N = 10;
     public const float Spacing = 76f;
     public static readonly float[] Coords = { -342f, -266f, -190f, -114f, -38f, 38f, 114f, 190f, 266f, 342f };
@@ -643,7 +644,7 @@ public static class City
         BuildStartFinish();
         BuildCheckpointArches();
         BuildNoParkZones();
-        BuildEvents(new System.Random(System.DateTime.Now.Millisecond + 13));
+        BuildEvents(new System.Random(EventSeedOverride >= 0 ? EventSeedOverride : System.DateTime.Now.Millisecond + 13));
     }
 
 
@@ -699,9 +700,11 @@ public static class City
             var awn = U.Box(Root, "Toldo", bp + new Vector3(0, 3.1f - h / 2f, front), new Vector3(15f, 0.18f, 2.6f),
                 palette[rnd.Next(palette.Length)], false, 0.15f);
             awn.transform.rotation = Quaternion.Euler(front < 0 ? 18f : -18f, 0, 0);
-            U.Text(Root, shops[rnd.Next(shops.Length)],
+            // Fachada sul (front<0) e lida de -Z: identidade. Fachada norte: 180.
+            // Dupla-face: de dentro/tras nunca aparece espelhado.
+            U.TextDouble(Root, shops[rnd.Next(shops.Length)],
                 bp + new Vector3(0, h / 2f - 1.1f, front * 1.01f), 0.11f, Color.white,
-                front < 0 ? Quaternion.Euler(0, 180, 0) : Quaternion.identity);
+                front < 0 ? Quaternion.identity : Quaternion.Euler(0, 180, 0), 0.04f);
         }
         Tree(center + new Vector3(28, 0, 28)); Tree(center + new Vector3(-28, 0, -28));
     }
@@ -766,8 +769,8 @@ public static class City
             else U.Box(Root, "BancoParque", center + new Vector3(-8f + i * 16f, 0.55f, 4f), new Vector3(3.2f, 0.35f, 1f),
                 new Color(0.55f, 0.38f, 0.24f), false);
         }
-        U.Text(Root, "PARQUE", center + new Vector3(0, 3.4f, -29f), 0.13f, new Color(0.15f, 0.45f, 0.2f), Quaternion.Euler(0, 180, 0));
-        U.Text(Root, "PARQUE", center + new Vector3(0, 3.4f, 29f), 0.13f, new Color(0.15f, 0.45f, 0.2f), Quaternion.identity);
+        U.TextDouble(Root, "PARQUE", center + new Vector3(0, 3.4f, -29f), 0.13f, new Color(0.15f, 0.45f, 0.2f), Quaternion.identity, 0.05f);
+        U.TextDouble(Root, "PARQUE", center + new Vector3(0, 3.4f, 29f), 0.13f, new Color(0.15f, 0.45f, 0.2f), Quaternion.Euler(0, 180, 0), 0.05f);
     }
     static void BuildUniversitarioBlock(Vector3 center, System.Random rnd, Color[] palette)
     {
@@ -781,7 +784,7 @@ public static class City
                 Visuals.FacadePbr('U', q == 0 ? Color.white : new Color(0.85f, 0.82f, 1f));
             U.Box(Root, "TelhadoCampus", bp + Vector3.up * (h / 2f + 0.35f), new Vector3(25f, 0.7f, 21f), new Color(0.42f, 0.3f, 0.36f), false);
         }
-        U.Text(Root, "UNIVERSIDADE", center + new Vector3(0, 6.5f, 3.6f), 0.13f, Color.white, Quaternion.Euler(0, 180, 0));
+        U.TextDouble(Root, "UNIVERSIDADE", center + new Vector3(0, 6.5f, 3.6f), 0.13f, Color.white, Quaternion.identity, 0.05f);
         U.Box(Root, "Quadra", center + new Vector3(0, 0.22f, -18f), new Vector3(34, 0.12f, 18), new Color(0.3f, 0.62f, 0.35f), false);
         U.Box(Root, "LinhaQuadra", center + new Vector3(0, 0.3f, -18f), new Vector3(0.5f, 0.06f, 18), Color.white, false);
         Tree(center + new Vector3(-27, 0, -4)); Tree(center + new Vector3(27, 0, -4)); Tree(center + new Vector3(0, 0, 28));
@@ -845,7 +848,7 @@ public static class City
         ring.transform.rotation = Quaternion.Euler(90, 0, 0);
         var disc = U.Cyl(g.transform, "Disco", new Vector3(0, 3.1f, -0.02f), 0.68f, 0.06f, Color.white, false);
         disc.transform.rotation = Quaternion.Euler(90, 0, 0);
-        U.Text(g.transform, limit.ToString(), new Vector3(0, 3.1f, -0.1f), 0.09f, Color.black, Quaternion.Euler(0, 180, 0));
+        U.TextDouble(g.transform, limit.ToString(), new Vector3(0, 3.1f, 0f), 0.09f, Color.black, Quaternion.identity, 0.09f);
     }
 
     // Materiais compartilhados das luzes (on/off por cor) p/ nao explodir draw calls.
@@ -950,8 +953,7 @@ public static class City
         var loja = U.Box(g.transform, "LojaPosto", new Vector3(0, 2.6f, 20f), new Vector3(30, 5.2f, 9), Color.white);
         loja.GetComponent<Renderer>().sharedMaterial = Visuals.FacadePbr('M', new Color(1f, 0.85f, 0.7f));
         U.Box(g.transform, "Letreiro", new Vector3(0, 5.7f, 15.3f), new Vector3(22, 1.5f, 0.4f), new Color(0.9f, 0.25f, 0.15f), false, 0.4f);
-        U.TextFit(g.transform, "POSTO GASOLINA", new Vector3(0, 5.7f, 15.0f), 0.13f, Color.white, Quaternion.Euler(0, 180, 0), 20f);
-        U.TextFit(g.transform, "POSTO GASOLINA", new Vector3(0, 5.7f, 15.62f), 0.13f, Color.white, Quaternion.identity, 20f);
+        U.TextFitDouble(g.transform, "POSTO GASOLINA", new Vector3(0, 5.7f, 15.3f), 0.13f, Color.white, Quaternion.identity, 20f, 0.26f);
         U.Box(g.transform, "Cobertura", new Vector3(0, 5.6f, -6f), new Vector3(26, 0.5f, 16), new Color(0.92f, 0.92f, 0.94f), false);
         U.Box(g.transform, "FaixaCob", new Vector3(0, 5.2f, -14.1f), new Vector3(26, 0.7f, 0.3f), new Color(0.9f, 0.25f, 0.15f), false, 0.3f);
         foreach (float px in new[] { -12f, 12f }) foreach (float pz in new[] { -13f, 1f })
@@ -983,8 +985,7 @@ public static class City
         // Totem alto no canto sudoeste (visivel da rua de entrada)
         U.Cyl(g.transform, "Totem", new Vector3(-26f, 5f, -26f), 0.24f, 10f, new Color(0.4f, 0.4f, 0.44f), false);
         U.Box(g.transform, "TotemPlaca", new Vector3(-26f, 10.6f, -26f), new Vector3(7f, 3f, 0.4f), new Color(0.9f, 0.25f, 0.15f), false, 0.45f);
-        U.Text(g.transform, "POSTO", new Vector3(-26f, 10.6f, -26.35f), 0.19f, Color.white, Quaternion.Euler(0, 180, 0));
-        U.Text(g.transform, "POSTO", new Vector3(-26f, 10.6f, -25.65f), 0.19f, Color.white, Quaternion.identity);
+        U.TextDouble(g.transform, "POSTO", new Vector3(-26f, 10.6f, -26f), 0.19f, Color.white, Quaternion.identity, 0.26f);
         Stations.Add(new Station
         {
             ParkPos = center + parkLocal,
@@ -999,7 +1000,7 @@ public static class City
         U.Box(Root, "Plato", center + new Vector3(8f, 1.5f, 0), new Vector3(42, 3f, 58), new Color(0.38f, 0.66f, 0.34f));
         var ramp = U.Box(Root, "Rampa", center + new Vector3(-21f, 1.35f, 0), new Vector3(17f, 0.5f, 11f), new Color(0.55f, 0.56f, 0.6f));
         ramp.transform.rotation = Quaternion.Euler(0, 0, -11f);
-        U.Text(Root, "PARQUE DA COLINA", center + new Vector3(8f, 4.4f, -29.4f), 0.12f, new Color(0.15f, 0.4f, 0.18f), Quaternion.Euler(0, 180, 0));
+        U.TextDouble(Root, "PARQUE DA COLINA", center + new Vector3(8f, 4.4f, -29.4f), 0.12f, new Color(0.15f, 0.4f, 0.18f), Quaternion.identity, 0.05f);
         Tree(center + new Vector3(0, 3f, -18)); Tree(center + new Vector3(20, 3f, 14)); Tree(center + new Vector3(2, 3f, 20));
         U.Box(Root, "Mirante", center + new Vector3(24f, 3.6f, 0), new Vector3(5, 1.2f, 16), new Color(0.8f, 0.72f, 0.6f));
     }
@@ -1030,8 +1031,9 @@ public static class City
         float bw = half * 2f + 0.6f;
         U.Box(g.transform, "Banner", new Vector3(0, h - 0.45f, back),
             new Vector3(bw, big ? 1.25f : 0.85f, 0.35f), color, false, 0.2f);
-        // Texto so do lado de quem chega (dois textos se sobrepunham espelhados).
-        U.TextFit(g.transform, label, new Vector3(0, h - 0.45f, back - 0.28f), big ? 0.16f : 0.105f, Color.white, Quaternion.identity, bw - 1.5f);
+        // Texto correto dos dois lados do banner (frente p/ quem chega e
+        // verso p/ quem ja passou), cada um na sua face: sem espelho.
+        U.TextFitDouble(g.transform, label, new Vector3(0, h - 0.45f, back), big ? 0.16f : 0.105f, Color.white, Quaternion.identity, bw - 1.5f, 0.24f);
         if (checker)
             for (int i = 0; i < 8; i++)
                 U.Box(g.transform, "Quad", new Vector3(-7f + i * 2f, h - 1.35f, back), new Vector3(2f, 0.5f, 0.4f), i % 2 == 0 ? Color.white : Color.black, false);
@@ -1102,7 +1104,7 @@ public static class City
             var signPos = s + (vertical ? new Vector3(2.4f, 0, 0) : new Vector3(0, 0, 2.4f));
             U.Cyl(Root, "PosteProib", signPos + Vector3.up * 1.4f, 0.07f, 2.8f, new Color(0.5f, 0.5f, 0.52f), false);
             U.Box(Root, "PlacaProib", signPos + Vector3.up * 3.1f, new Vector3(2.6f, 1.15f, 0.12f), new Color(0.9f, 0.15f, 0.15f), false, 0.3f);
-            U.Text(Root, "PROIBIDO\nESTACIONAR", signPos + new Vector3(0, 3.1f, -0.1f), 0.055f, Color.white, Quaternion.Euler(0, 180, 0));
+            U.TextDouble(Root, "PROIBIDO\nESTACIONAR", signPos + new Vector3(0, 3.1f, 0f), 0.055f, Color.white, Quaternion.identity, 0.10f);
             NoPark.Add(new NoParkZone { Center = s, Size = size });
         }
     }
@@ -1151,7 +1153,7 @@ public static class City
                 Vector3 sp = mid + dir * (along - 5f) + right * (RoadW / 2f + 1.6f);
                 U.Cyl(Root, "PosteObra", sp + Vector3.up * 1.4f, 0.07f, 2.8f, new Color(0.5f, 0.5f, 0.52f), false);
                 U.Box(Root, "PlacaObra", sp + Vector3.up * 3.2f, new Vector3(3.4f, 1.2f, 0.12f), new Color(0.98f, 0.6f, 0.1f), false, 0.3f);
-                U.Text(Root, "OBRA - REDUZA", sp + new Vector3(0, 3.2f, -0.12f), 0.07f, Color.black, Quaternion.Euler(0, 180, 0));
+                U.TextDouble(Root, "OBRA - REDUZA", sp + new Vector3(0, 3.2f, 0f), 0.07f, Color.black, Quaternion.identity, 0.10f);
             }
         }
     }
@@ -1233,8 +1235,7 @@ public static class City
             else if (type == "interditada")
             {
                 Barrier(midE, streetIsNS);
-                U.Text(Root, "RUA INTERDITADA", midE + new Vector3(0, 2.6f, 0), 0.14f, new Color(0.9f, 0.2f, 0.1f), Quaternion.Euler(0, 180, 0));
-                U.Text(Root, "RUA INTERDITADA", midE + new Vector3(0, 2.6f, 0), 0.14f, new Color(0.9f, 0.2f, 0.1f), Quaternion.identity);
+                U.TextDouble(Root, "RUA INTERDITADA", midE + new Vector3(0, 2.6f, 0), 0.14f, new Color(0.9f, 0.2f, 0.1f), Quaternion.identity, 0.06f);
                 EventNames.Add("Rua interditada em " + legNames[leg]);
             }
             else if (type == "manifestacao")

@@ -1,8 +1,11 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 using System;
+using System.Collections;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Threading.Tasks;
 
 // Captura + telemetria do playtest (pedido do Wagner: "consegue monitorar
 // tirar print enquanto jogo?"). Salva prints da tela inteira (com HUD) e um
@@ -10,8 +13,15 @@ using System.IO;
 // ler via SSH enquanto ele joga, sem ele precisar mandar screenshot.
 //   F9  = print manual agora
 //   F10 = liga/desliga print automatico a cada 20 s (comeca LIGADO)
-//   F11 = liga/desliga o contador de FPS no canto do HUD (comeca LIGADO)
+//   F11 = liga/desliga o contador de FPS no HUD (comeca LIGADO; fica acima
+//         do minimapa, fora do painel de pontos - V6.1)
 // Mantem no maximo ~200 prints (apaga os mais antigos, so os nossos).
+// V6.1: print leve p/ nao engasgar o FPS (antes PNG tela cheia sincrono
+// derrubava o FPS minimo p/ ~10 no segundo do print). Agora: captura da
+// tela final (com HUD) p/ RenderTexture de no maximo 1280 px de largura,
+// AsyncGPUReadback (sem travar a GPU/CPU esperando), JPEG qualidade 75 e
+// escrita do arquivo em thread separada. Fallback p/ PNG antigo se o
+// readback assincrono nao estiver disponivel/falhar.
 public class Capture : MonoBehaviour
 {
     public const float ShotInterval = 20f;   // print automatico
@@ -19,6 +29,8 @@ public class Capture : MonoBehaviour
     public const int MaxShots = 200;         // teto de prints na pasta
     public const string FolderName = "CorridaTransito";
     public const string LogName = "telemetria.log";
+    public const int ShotMaxWidth = 1280;    // largura maxima do print (HUD legivel)
+    public const int ShotJpegQuality = 75;   // JPEG: arquivo ~10x menor que PNG
 
     public static string CaptureDir { get; private set; }
     public static bool AutoShots = true;
@@ -34,19 +46,21 @@ public class Capture : MonoBehaviour
     bool lastRaceStarted;
     float raceClock; // segundos desde a largada (verde), p/ a telemetria
     GUIStyle fpsStyle, toastStyle;
+    bool shotPending; // um readback por vez (nunca enfileira prints)
 
     // ---------- logica pura (testavel headless) ----------
     public static string ShotFileName(DateTime when, int counter)
     {
         return "corrida_" + when.ToString("yyyyMMdd_HHmmss", CultureInfo.InvariantCulture) +
-               "_" + counter.ToString("000", CultureInfo.InvariantCulture) + ".png";
+               "_" + counter.ToString("000", CultureInfo.InvariantCulture) + ".jpg";
     }
-    // So os prints NOSSOS: corrida_AAAAMMDD_HHMMSS_NNN.png
+    // So os prints NOSSOS: corrida_AAAAMMDD_HHMMSS_NNN.jpg (V6.1) ou .png
+    // (prints antigos da V6, p/ contador/limpeza continuarem valendo).
     public static bool IsOurShot(string fileName)
     {
         if (string.IsNullOrEmpty(fileName)) return false;
         string n = Path.GetFileName(fileName);
-        if (!n.StartsWith("corrida_") || !n.EndsWith(".png")) return false;
+        if (!n.StartsWith("corrida_") || !(n.EndsWith(".jpg") || n.EndsWith(".png"))) return false;
         string core = n.Substring(8, n.Length - 8 - 4); // AAAAMMDD_HHMMSS_NNN
         string[] parts = core.Split('_');
         if (parts.Length != 3) return false;
@@ -63,6 +77,29 @@ public class Capture : MonoBehaviour
         if (!IsOurShot(fileName)) return 0;
         string n = Path.GetFileName(fileName);
         int v; return int.TryParse(n.Substring(n.Length - 7, 3), out v) ? v : 0;
+    }
+    // Tamanho do print: no maximo ShotMaxWidth de largura, mesma proporcao
+    // da tela, dimensoes pares (JPEG/GPU gostam). Tela menor nao amplia.
+    public static void ShotSize(int screenW, int screenH, out int w, out int h)
+    {
+        w = Math.Max(2, screenW); h = Math.Max(2, screenH);
+        if (w > ShotMaxWidth)
+        {
+            h = Math.Max(2, (int)Math.Round(h * (double)ShotMaxWidth / w));
+            w = ShotMaxWidth;
+        }
+        if ((w & 1) == 1) w--;
+        if ((h & 1) == 1) h--;
+    }
+    // Retangulo do contador FPS (pixels reais): acima do minimapa, com
+    // fundo proprio, sem encostar no painel de pontos (canto superior
+    // esquerdo) nem no minimapa (canto inferior esquerdo, 260x260 na
+    // escala virtual do HUD). V6.1: antes ficava SOBRE o painel PONTOS.
+    public static Rect FpsRect(int screenW, int screenH)
+    {
+        float scale = Mathf.Clamp(Mathf.Min(screenW / 1600f, screenH / 900f), 0.62f, 1.05f);
+        float minimapTop = screenH - 274f * scale;
+        return new Rect(14f * scale, minimapTop - 34f, 92f, 26f);
     }
     // Quais apagar p/ manter no maximo `max` prints (os mais antigos saem;
     // o nome comeca com data-hora, entao ordem alfabetica = ordem cronologica).
@@ -128,7 +165,7 @@ public class Capture : MonoBehaviour
         {
             Directory.CreateDirectory(CaptureDir);
             shotCounter = 0;
-            foreach (string f in Directory.GetFiles(CaptureDir, "corrida_*.png"))
+            foreach (string f in Directory.GetFiles(CaptureDir, "corrida_*.*"))
                 shotCounter = Math.Max(shotCounter, ShotCounterOf(f));
             CleanupShots();
         }
@@ -208,26 +245,98 @@ public class Capture : MonoBehaviour
 
     public void TakeShot(string motivo)
     {
+        if (shotPending) return; // readback anterior ainda voando: pula este
         try
         {
             Directory.CreateDirectory(CaptureDir);
             shotCounter++;
             string name = ShotFileName(DateTime.Now, shotCounter);
             string path = Path.Combine(CaptureDir, name);
-            ScreenCapture.CaptureScreenshot(path, 1); // tela inteira, com HUD
-            CleanupShots();
-            LogEvent("print " + motivo + " salvo: " + name);
+            if (SystemInfo.supportsAsyncGPUReadback)
+            {
+                shotPending = true;
+                StartCoroutine(CaptureLight(path, name, motivo));
+            }
+            else
+            {
+                // Sem readback assincrono: PNG antigo (funciona, mas engasga).
+                string pngPath = Path.ChangeExtension(path, ".png");
+                ScreenCapture.CaptureScreenshot(pngPath, 1);
+                CleanupShots();
+                LogEvent("print " + motivo + " salvo (fallback PNG): " + Path.GetFileName(pngPath));
+            }
             // Toast com atraso p/ nao sair dentro do proprio print.
             toast = "Print salvo"; toastDelay = 0.2f; toastT = 0f;
         }
-        catch (Exception e) { Debug.LogWarning("[Capture] print falhou: " + e.Message); }
+        catch (Exception e) { shotPending = false; Debug.LogWarning("[Capture] print falhou: " + e.Message); }
+    }
+
+    // Captura leve: espera o fim do frame (HUD IMGUI ja desenhado), copia a
+    // tela final p/ uma RenderTexture menor e pede o readback ASSINCRONO.
+    // O callback roda alguns frames depois; so o encode JPEG 1280x720 fica
+    // na thread principal (medido e registrado no log), a escrita do
+    // arquivo vai p/ thread separada. Nada de PNG tela cheia sincrono.
+    IEnumerator CaptureLight(string path, string name, string motivo)
+    {
+        yield return new WaitForEndOfFrame();
+        int w, h;
+        ShotSize(Screen.width, Screen.height, out w, out h);
+        var rt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
+        rt.Create();
+        try { ScreenCapture.CaptureScreenshotIntoRenderTexture(rt); }
+        catch (Exception e)
+        {
+            Debug.LogWarning("[Capture] captura p/ RT falhou: " + e.Message);
+            rt.Release(); Destroy(rt); shotPending = false; yield break;
+        }
+        AsyncGPUReadback.Request(rt, 0, TextureFormat.RGB24, req =>
+        {
+            try
+            {
+                if (req.hasError)
+                {
+                    LogEvent("print " + motivo + " falhou no readback (sem engasgo, sem arquivo)");
+                    return;
+                }
+                var sw = System.Diagnostics.Stopwatch.StartNew();
+                var tex = new Texture2D(w, h, TextureFormat.RGB24, false);
+                tex.LoadRawTextureData(req.GetData<byte>());
+                tex.Apply(false, false);
+                // O readback vem de baixo p/ cima: vira as linhas p/ o JPEG
+                // sair com o HUD em cima (conferido em screenshot).
+                var px = tex.GetPixels32();
+                var flipped = new Color32[px.Length];
+                for (int y = 0; y < h; y++)
+                    Array.Copy(px, y * w, flipped, (h - 1 - y) * w, w);
+                tex.SetPixels32(flipped);
+                byte[] jpg = tex.EncodeToJPG(ShotJpegQuality);
+                Destroy(tex);
+                sw.Stop();
+                string p2 = path;
+                Task.Run(() =>
+                {
+                    try { File.WriteAllBytes(p2, jpg); }
+                    catch (Exception e2) { Debug.LogWarning("[Capture] escrita do print falhou: " + e2.Message); }
+                });
+                CleanupShots();
+                LogEvent("print " + motivo + " salvo: " + name + " (" + w + "x" + h +
+                         " JPEG q" + ShotJpegQuality + ", " + (jpg.Length / 1024) +
+                         " KB, encode " + sw.ElapsedMilliseconds + " ms na thread principal)");
+            }
+            catch (Exception e) { Debug.LogWarning("[Capture] print leve falhou: " + e.Message); }
+            finally
+            {
+                rt.Release(); Destroy(rt);
+                shotPending = false;
+            }
+        });
     }
 
     void CleanupShots()
     {
         try
         {
-            string[] files = Directory.GetFiles(CaptureDir, "corrida_*.png");
+            string[] files = Directory.GetFiles(CaptureDir, "corrida_*.*");
             foreach (string name in ShotsToDelete(files, MaxShots))
                 File.Delete(Path.Combine(CaptureDir, name));
         }
@@ -297,18 +406,20 @@ public class Capture : MonoBehaviour
         if (ShowFps && fpsDisplay > 0f)
         {
             string txt = "FPS " + Mathf.RoundToInt(fpsDisplay);
-            var r = new Rect(10, 6, 110, 24);
-            GUI.color = new Color(0f, 0f, 0f, 0.55f);
-            GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), txt, fpsStyle);
+            var r = FpsRect(Screen.width, Screen.height); // acima do minimapa
+            GUI.color = new Color(0.05f, 0.09f, 0.16f, 0.72f);
+            GUI.DrawTexture(r, Texture2D.whiteTexture); // fundo discreto proprio
             GUI.color = fpsDisplay >= 45f ? new Color(0.55f, 1f, 0.6f)
                       : fpsDisplay >= 25f ? new Color(1f, 0.85f, 0.4f)
                                           : new Color(1f, 0.45f, 0.4f);
-            GUI.Label(r, txt, fpsStyle);
+            GUI.Label(new Rect(r.x + 8, r.y + 3, r.width - 8, r.height), txt, fpsStyle);
             GUI.color = Color.white;
         }
         if (toastT > 0f && toast.Length > 0)
         {
-            var r = new Rect(10, Screen.height - 34, 420, 24);
+            // Ao lado do FPS (acima do minimapa), nao sobre o mapa.
+            var fr = FpsRect(Screen.width, Screen.height);
+            var r = new Rect(fr.xMax + 10, fr.y + 2, 420, 24);
             GUI.color = new Color(0f, 0f, 0f, 0.55f);
             GUI.Label(new Rect(r.x + 1, r.y + 1, r.width, r.height), toast, toastStyle);
             GUI.color = new Color(0.85f, 0.95f, 1f, 0.95f);
