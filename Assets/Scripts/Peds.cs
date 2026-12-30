@@ -111,13 +111,43 @@ public static class Peds
         go.transform.position = pos;
         go.transform.rotation = Quaternion.Euler(0, (float)yawDeg, 0);
         var body = new GameObject("Corpo").transform; body.SetParent(go.transform, false);
-        Color skin = new Color(0.96f, 0.76f, 0.6f);
-        U.Box(body, "Tronco", new Vector3(0, 1.15f, 0), new Vector3(0.52f, 0.72f, 0.3f), shirt, false);
-        U.Sph(body, "Cabeca", new Vector3(0, 1.78f, 0), 0.24f, skin);
-        var hair = U.Sph(body, "Cabelo", new Vector3(0, 1.9f, -0.04f), 0.25f, new Color(0.25f, 0.16f, 0.1f));
-        hair.transform.localScale = new Vector3(0.52f, 0.34f, 0.52f);
-        U.Sph(body, "OlhoE", new Vector3(-0.09f, 1.8f, 0.21f), 0.035f, Color.black);
-        U.Sph(body, "OlhoD", new Vector3(0.09f, 1.8f, 0.21f), 0.035f, Color.black);
+        // V8 design de personagens: tons de pele/cabelo variados, proporcao
+        // melhor (ombros, quadril, pescoco, nariz, sorriso), roupas com
+        // detalhe (gola, faixa, bolso, cinto, tenis) — procedural leve.
+        int seed = Mathf.Abs(Mathf.RoundToInt(pos.x * 7f + pos.z * 13f));
+        Color[] skins = { new Color(0.98f,0.8f,0.64f), new Color(0.85f,0.62f,0.45f),
+            new Color(0.62f,0.42f,0.3f), new Color(0.45f,0.3f,0.22f) };
+        Color[] hairs = { new Color(0.16f,0.11f,0.08f), new Color(0.35f,0.22f,0.12f),
+            new Color(0.75f,0.6f,0.35f), new Color(0.55f,0.55f,0.58f), new Color(0.75f,0.35f,0.15f) };
+        Color skin = skins[seed % skins.Length];
+        float hScale = 0.94f + (seed % 5) * 0.03f;
+        go.transform.localScale = Vector3.one * hScale;
+        U.Box(body, "Quadril", new Vector3(0, 0.86f, 0), new Vector3(0.46f, 0.24f, 0.28f), pants, false);
+        U.Box(body, "Cinto", new Vector3(0, 0.99f, 0), new Vector3(0.5f, 0.09f, 0.31f),
+            new Color(0.25f, 0.18f, 0.12f), false);
+        var torso = U.Box(body, "Tronco", new Vector3(0, 1.22f, 0), new Vector3(0.54f, 0.62f, 0.31f), shirt, false);
+        U.Box(body, "Ombros", new Vector3(0, 1.5f, 0), new Vector3(0.66f, 0.2f, 0.33f), shirt, false);
+        U.Box(body, "Gola", new Vector3(0, 1.56f, 0.1f), new Vector3(0.3f, 0.12f, 0.2f),
+            shirt * 0.75f, false);
+        U.Box(body, "FaixaCamisa", new Vector3(0, 1.18f, 0.165f), new Vector3(0.5f, 0.14f, 0.02f),
+            Color.white, false);
+        U.Box(body, "Bolso", new Vector3(0.16f, 1.34f, 0.165f), new Vector3(0.14f, 0.16f, 0.02f),
+            shirt * 0.8f, false);
+        U.Cyl(body, "Pescoco", new Vector3(0, 1.64f, 0), 0.1f, 0.18f, skin, false);
+        U.Sph(body, "Cabeca", new Vector3(0, 1.86f, 0), 0.245f, skin);
+        U.Sph(body, "Nariz", new Vector3(0, 1.83f, 0.24f), 0.045f, skin * 0.92f);
+        U.Box(body, "Sorriso", new Vector3(0, 1.74f, 0.22f), new Vector3(0.14f, 0.03f, 0.03f),
+            new Color(0.55f, 0.3f, 0.28f), false);
+        var hair = U.Sph(body, "Cabelo", new Vector3(0, 1.99f, -0.05f), 0.255f, hairs[seed % hairs.Length]);
+        hair.transform.localScale = new Vector3(0.53f, seed % 3 == 0 ? 0.5f : 0.34f, 0.53f);
+        if (seed % 4 == 1) // bone p/ alguns
+        {
+            U.Cyl(body, "Bone", new Vector3(0, 2.08f, 0), 0.26f, 0.13f, shirt * 0.85f, false);
+            U.Box(body, "AbaBone", new Vector3(0, 2.03f, 0.3f), new Vector3(0.38f, 0.04f, 0.22f),
+                shirt * 0.85f, false);
+        }
+        U.Sph(body, "OlhoE", new Vector3(-0.09f, 1.89f, 0.215f), 0.036f, Color.black);
+        U.Sph(body, "OlhoD", new Vector3(0.09f, 1.89f, 0.215f), 0.036f, Color.black);
         PersonRig rig = new PersonRig { Go = go, Body = body };
         rig.ArmL = Limb(body, new Vector3(-0.34f, 1.45f, 0), shirt, skin);
         rig.ArmR = Limb(body, new Vector3(0.34f, 1.45f, 0), shirt, skin);
@@ -132,7 +162,9 @@ public static class Peds
         pivot.SetParent(parent, false); pivot.localPosition = pivotPos;
         bool leg = pivotPos.y < 1f;
         U.Box(pivot, "Parte", new Vector3(0, leg ? -0.4f : -0.32f, 0), new Vector3(0.17f, leg ? 0.8f : 0.64f, 0.19f), c, false);
-        U.Sph(pivot, "Ponta", new Vector3(0, leg ? -0.8f : -0.66f, leg ? 0.05f : 0f), leg ? 0.11f : 0.09f, end);
+        if (leg) U.Box(pivot, "Tenis", new Vector3(0, -0.82f, 0.07f), new Vector3(0.19f, 0.11f, 0.34f),
+                new Color(0.92f, 0.92f, 0.95f), false);
+        else U.Sph(pivot, "Ponta", new Vector3(0, -0.66f, 0f), 0.09f, end);
         return pivot;
     }
 

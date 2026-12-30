@@ -58,6 +58,18 @@ public static class U
         return go;
     }
     static Material textMat;
+    // Material de texto com profundidade (paineis 3D V9 usam o mesmo).
+    public static Material TextDepthMaterial(Texture fontTex = null)
+    {
+        if (textMat == null)
+        {
+            textMat = new Material(Shader.Find("Corrida/TextDepth"));
+            if (fontTex != null) textMat.mainTexture = fontTex;
+        }
+        else if (textMat.mainTexture == null && fontTex != null)
+            textMat.mainTexture = fontTex;
+        return textMat;
+    }
     public static TextMesh Text(Transform parent, string txt, Vector3 pos, float size, Color c, Quaternion rot)
     {
         var go = new GameObject("Txt_" + txt);
@@ -73,14 +85,7 @@ public static class U
         var mr = go.GetComponent<MeshRenderer>();
         if (mr != null && mr.sharedMaterial != null)
         {
-            if (textMat == null)
-            {
-                // GUI/Text Shader tem ZTest Always fixo; Sprites/Default
-                // testa profundidade e usa a textura/cor do vertice da fonte.
-                textMat = new Material(Shader.Find("Corrida/TextDepth"));
-                textMat.mainTexture = mr.sharedMaterial.mainTexture;
-            }
-            mr.sharedMaterial = textMat;
+            mr.sharedMaterial = TextDepthMaterial(mr.sharedMaterial.mainTexture);
         }
         return tm;
     }

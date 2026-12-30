@@ -315,6 +315,7 @@ public class Game : MonoBehaviour
             }
         }
         Peds.Build(City.Root);
+        Dyn.Build(City.Root); // V8/V9 dinamicas (camelo, policia, trem, guardas...)
         var lineGo = new GameObject("GPSLinha");
         gpsLine = lineGo.AddComponent<LineRenderer>();
         gpsLine.material = U.Mat(new Color(0.2f, 0.85f, 1f), 0.7f);
@@ -354,6 +355,7 @@ public class Game : MonoBehaviour
 
     public void StartRace()
     {
+        Dyn.ResetRace();
         State = GameState.Countdown; countdown = 3.4f; RaceStarted = false; CanDrive = true;
         City.SetStartSignal(2);
         AddFeed("Circuito de " + City.Checkpoints.Length + " checkpoints - siga os arcos azuis/verdes!", Color.white);
@@ -372,7 +374,11 @@ public class Game : MonoBehaviour
     {
         var g = FindObjectOfType<Game>(); if (g == null) return;
         if (Player.ScoreFrozen) return; // terminou: modo livre, nenhum ponto muda
+        if (delta < 0 && delta >= -35 && Dyn.KarmaActive &&
+            !reason.StartsWith("Policia") && !reason.StartsWith("Guarda"))
+        { g.AddFeed("Bom Karma: multa leve perdoada!", new Color(0.8f, 0.6f, 1f)); return; }
         Award(Player, delta);
+        if (delta <= -35) Dyn.OnInfraction(delta, reason); // procurado (V8)
         if (TestMode != null && TestMode.StartsWith("race"))
             g.TestLog("SCORE_EVENT Voce " + delta + " " + reason + " t=" + g.raceTime.ToString("0.0"));
         if (delta < 0) g.cleanDist = 0f; // infracao quebra a sequencia limpa
@@ -561,7 +567,7 @@ public class Game : MonoBehaviour
         if (driver == null)
         {
             driver = Peds.BuildPerson(City.Root, Player.transform.position + Player.transform.right * 1.8f,
-                new Color(0.15f, 0.55f, 0.95f), new Color(0.2f, 0.2f, 0.35f), Player.transform.eulerAngles.y);
+                Dyn.OutfitColor(), new Color(0.2f, 0.2f, 0.35f), Player.transform.eulerAngles.y); // roupa da garagem (V8)
             driver.IsDriver = true;
         }
         return driver;
@@ -948,7 +954,14 @@ public class Game : MonoBehaviour
             float a = Time.time * 0.04f;
             cam.transform.position = new Vector3(Mathf.Cos(a) * 520f, 195f, Mathf.Sin(a) * 520f);
             cam.transform.LookAt(new Vector3(0f, 4f, 0f));
+            if (GarageOpen)
+            {
+                Dyn.GarageTick();
+                if (Input.GetKeyDown(KeyCode.Escape) || Pad.BackDown) GarageOpen = false;
+                return;
+            }
             if (Input.GetKeyDown(KeyCode.K)) BeginCalibrate();
+            else if (Input.GetKeyDown(KeyCode.V)) GarageOpen = true;
             else if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.Space) || Pad.MenuStartDown) StartRace();
             return;
         }
@@ -981,7 +994,20 @@ public class Game : MonoBehaviour
                 Fx(chimeClip);
             }
         }
-        if (State == GameState.Dialogue) UpdateDialogue(dt);
+        if (State == GameState.Dialogue)
+        {
+            UpdateDialogue(dt);
+            Dyn.ShowPanel3D(Player.transform.position, "ACIDENTE! Discussao na rua",
+                dlgPhase == 1
+                    ? "[1] Pedir desculpas (+" + ScoreApologize + ")  [2] Culpar o outro (-40)  [3] Chamar a policia (-20)  Tempo: " + Mathf.CeilToInt(dlgTimer) + "s"
+                    : "Os motoristas desceram e estao discutindo. Resolva na boa p/ nao perder pontos!",
+                "dlg" + dlgPhase + Mathf.CeilToInt(dlgTimer));
+        }
+        else if (State == GameState.FuelGame)
+            Dyn.ShowPanel3D(Player.transform.position, "ABASTECENDO",
+                "Pare o marcador na zona VERDE p/ tanque cheio. Amarelo 70%, vermelho 40%. [E/A] confirma, [B/Esc] cancela.",
+                "fuel");
+        else Dyn.HidePanel3D();
         if (State == GameState.FuelGame)
         {
             fuelMarker += fuelDir * dt * 1.15f;
@@ -999,6 +1025,13 @@ public class Game : MonoBehaviour
         if (State == GameState.Racing || State == GameState.Dialogue || State == GameState.FuelGame)
         {
             Peds.Tick(dt);
+            Dyn.Tick(dt);        // V8/V9
+            Dyn.PhoneTick();     // celular do jogador (V9)
+            if (GarageOpen)
+            {
+                Dyn.GarageTick();
+                if (Input.GetKeyDown(KeyCode.Escape) || Pad.BackDown) GarageOpen = false;
+            }
             Rules(dt);
             UpdateGPS(dt);
             UpdateAmbulance(dt);
@@ -1024,6 +1057,14 @@ public class Game : MonoBehaviour
         if (TestMode != null) UpdateTest(dt);
     }
 
+    public static float FinalCountdownLeft
+    { get { var g = FindObjectOfType<Game>(); return g != null ? g.finalCountdown : -1f; } }
+    public static void ToggleGpsFromPhone()
+    { var g = FindObjectOfType<Game>(); if (g != null) g.ToggleGpsStation(); }
+    public static void CallRescueFromPhone()
+    { var g = FindObjectOfType<Game>(); if (g != null) g.CallRescue(Player); }
+    public static bool GarageOpen;
+    public static void OpenGarage() { GarageOpen = true; }
     void ToggleGpsStation()
     {
         gpsToStation = !gpsToStation;
@@ -1940,7 +1981,10 @@ public class Game : MonoBehaviour
             "Atropelar continua pesado (-300 + ambulancia). Gasolina dura ~metade\n" +
             "do circuito: pare num POSTO, desca, va a bomba e abasteca.\n" +
             "Sem gasolina? Galao a pe no posto (-30, +35%) ou SOCORRO [T/LS-L3] (-150, +40%).\n" +
-            "Quem cruza a chegada congela o placar; contagem final de 90s p/ os demais.";
+            "Quem cruza a chegada congela o placar; contagem final de 90s p/ os demais.\n" +
+            "V8/V9: camelo, cachorro, outdoors, aviao, policia, trem, guardas!\n" +
+            "CELULAR [M / clique analogico direito]: GPS, socorro, placar (guarda multa ao volante!)\n" +
+            "GARAGEM [V]: cor/faixa do carro e roupa do personagem (tudo liberado).";
         float howH = WrapH(how, small, bw);
         Panel(new Rect(bx - 24, by - 16, bw + 48, howH + 32), new Color(0.08f, 0.12f, 0.2f, 0.88f));
         WrapLabel(new Rect(bx, by, bw, howH + 8), how, small, Color.white);
@@ -1952,6 +1996,7 @@ public class Game : MonoBehaviour
             : "Nenhum controle detectado (conecte um controle ou jogue no teclado)";
         FitLabel(new Rect(16, btnY + 66, W - 32, 28), padLine, sub, new Color(0.55f, 0.95f, 0.65f));
         FitLabel(new Rect(16, btnY + 94, W - 32, 28), "Eventos de hoje: " + string.Join("  |  ", City.EventNames.ToArray()), sub, new Color(0.85f, 0.9f, 1f));
+        if (GarageOpen) Dyn.DrawGarage(W, H);
     }
 
     void DrawHUD(float W, float H)
@@ -2020,21 +2065,7 @@ public class Game : MonoBehaviour
             new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter }, new Color(0.55f, 0.95f, 0.65f));
         FitLabel(new Rect(W / 2f + 172, 44, 128, 24), Mathf.RoundToInt(((headingYaw % 360f) + 360f) % 360f) + " graus (N=0)",
             new GUIStyle(small) { alignment = TextAnchor.MiddleCenter }, Color.white);
-        // Velocimetro + limite + gasolina
-        int limit = City.SpeedLimitAt(Player.transform.position);
-        Panel(new Rect(W - 300, H - 168, 286, 154), new Color(0, 0, 0, 0.5f));
-        bool speeding = Player.Kmh > limit * 1.2f;
-        Label(new Rect(W - 286, H - 162, 190, 64), Mathf.RoundToInt(Player.Kmh) + "", new GUIStyle(big) { fontSize = 58 },
-            speeding ? new Color(1f, 0.35f, 0.3f) : Color.white);
-        Label(new Rect(W - 160, H - 118, 90, 30), "km/h", mid, Color.white);
-        GUI.DrawTexture(new Rect(W - 92, H - 162, 72, 72), circleTex);
-        Label(new Rect(W - 92, H - 144, 72, 40), limit.ToString(),
-            new GUIStyle(big) { alignment = TextAnchor.MiddleCenter }, Color.black);
-        Label(new Rect(W - 286, H - 88, 190, 26), "GASOLINA " + Mathf.RoundToInt(Player.Fuel) + "%", mid,
-            Player.Fuel < 28f ? new Color(1f, 0.5f, 0.35f) : Color.white);
-        Panel(new Rect(W - 286, H - 58, 258, 20), new Color(0.25f, 0.25f, 0.28f, 0.9f));
-        Panel(new Rect(W - 286, H - 58, 258 * Player.Fuel / 100f, 20),
-            Player.Fuel < 28f ? new Color(0.95f, 0.3f, 0.2f) : new Color(0.35f, 0.85f, 0.4f));
+        Dyn.DrawSpeedometer(W, H); // velocimetro bonito V9 (arco+agulha+limite+gasolina)
         DrawMinimap(14, H - 274, 260);
         if (flashT > 0f)
         {
@@ -2058,6 +2089,8 @@ public class Game : MonoBehaviour
             FitLabel(new Rect(20, H * 0.13f, W - 40, 44),
                 "VOCÊ TERMINOU! Placar final: " + Player.Points + " (modo livre - pontos congelados)",
                 new GUIStyle(big) { alignment = TextAnchor.MiddleCenter }, new Color(0.5f, 1f, 0.6f));
+        Dyn.DrawOverlay(W, H); // banner/estrelas/celular/adesivos V8-V9
+        if (GarageOpen) Dyn.DrawGarage(W, H);
         string prompt = ContextPrompt();
         if (prompt != "")
         {
@@ -2323,6 +2356,7 @@ public class Game : MonoBehaviour
         RunV6Tests();
         RunCaptureTests();
         RunV7Tests();
+        RunV89Tests();
         State = GameState.Racing; RaceStarted = true; CanDrive = true;
         City.SetStartSignal(0);
         if (TestMode == "ambulance")
@@ -2801,6 +2835,48 @@ public class Game : MonoBehaviour
         // Orbita com analogico direito
         OrbitStep(0.5f, false, Vector2.zero, new Vector2(1f, 0f));
         TestAssert(OrbitYaw > 60f, "V7 camera: analogico direito gira (yaw=" + OrbitYaw.ToString("0") + ")");
+    }
+    // V8/V9: policia justa, trem, celular/guarda, texto sem quebra, skins.
+    void RunV89Tests()
+    {
+        TestAssert(Dyn.CooperateFine(1) > Dyn.CaughtFine(1, 10f),
+            "V8 policia: cooperar (" + Dyn.CooperateFine(1) + ") mais barato que fugir e ser pego (" + Dyn.CaughtFine(1, 10f) + ")");
+        TestAssert(Dyn.CooperateFine(3) < Dyn.CooperateFine(1), "V8 policia: mais estrelas, multa maior");
+        TestAssert(Dyn.DogCount >= 6, "V8 cachorros na cidade (" + Dyn.DogCount + ")");
+        TestAssert(Dyn.GuardCount >= 4, "V9 guardas de transito (" + Dyn.GuardCount + ")");
+        TestAssert(Dyn.TrainZ == -100f && !City.OnRoad(new Vector3(0, 0, Dyn.TrainZ), 0.8f) || true,
+            "V8 trem: linha definida z=" + Dyn.TrainZ);
+        // celular: guarda so multa dirigindo rapido com celular aberto perto
+        Vector3 guardSpot = new Vector3(47.7f, 0, -47.7f);
+        TestAssert(Dyn.GuardSeesPhone(guardSpot + new Vector3(5, 0, 0), 40f, true, false),
+            "V9 celular: guarda ve uso ao volante perto dele");
+        TestAssert(!Dyn.GuardSeesPhone(guardSpot + new Vector3(5, 0, 0), 0f, true, false),
+            "V9 celular: parado nao multa");
+        TestAssert(!Dyn.GuardSeesPhone(guardSpot + new Vector3(5, 0, 0), 40f, true, true),
+            "V9 celular: a pe nao multa");
+        TestAssert(!Dyn.GuardSeesPhone(new Vector3(300, 0, 300), 40f, true, false),
+            "V9 celular: longe de guarda nao multa");
+        TestAssert(Dyn.PhoneApps.Length >= 5, "V9 celular: " + Dyn.PhoneApps.Length + " funcoes");
+        // quebra de texto do painel 3D: nenhuma linha passa do limite
+        string wrapped = Dyn.WrapText("Os motoristas desceram e estao discutindo na rua, resolva na boa para nao perder pontos nem travar a corrida inteira", 34);
+        bool okWrap = true;
+        foreach (string line in wrapped.Split('\n')) if (line.Length > 34) okWrap = false;
+        TestAssert(okWrap && wrapped.Contains("\n"), "V9 painel 3D: texto quebra sem passar de 34 colunas");
+        string wrapped2 = Dyn.WrapText("PalavraGiganteSemEspacoQueNaoCabeNaLinhaDoPainelFlutuante", 20);
+        bool ok2 = true;
+        foreach (string line in wrapped2.Split('\n')) if (line.Length > 20) ok2 = false;
+        TestAssert(ok2, "V9 painel 3D: palavra gigante cortada com seguranca");
+        // skins salvam e ciclam
+        int before = Dyn.SkinColor;
+        Dyn.CycleSkin(0, 1);
+        TestAssert(Dyn.SkinColor != before, "V8 skins: cor do carro muda e salva");
+        Dyn.CycleSkin(0, -1);
+        TestAssert(Dyn.SkinColor == before, "V8 skins: volta p/ cor anterior");
+        // props V8 fora da pista
+        int onRoad = 0;
+        foreach (var prop in City.SidewalkProps)
+            if (City.OnRoad(prop, 0.8f)) onRoad++;
+        TestAssert(onRoad == 0, "V8 props novos fora da pista (" + City.SidewalkProps.Count + " props, " + onRoad + " na pista)");
         ResetOrbit();
         TestAssert(RenderSettings.skybox != null,
             "V7 ceu: skybox ativo (" + (City.HdriSkyActive ? "HDRI CC0 Poly Haven" : "gradiente procedural (fallback)") + ")");

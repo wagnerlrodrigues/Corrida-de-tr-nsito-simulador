@@ -45,7 +45,7 @@ public static class PadMath
 // Indices de botao por layout (KeyCode.JoystickButtonN).
 public struct PadMap
 {
-    public int Confirm, Back, Punch, Camera, Gps, Horn, Pause, Run, AltGps, Rescue;
+    public int Confirm, Back, Punch, Camera, Gps, Horn, Pause, Run, AltGps, Rescue, Phone;
     public int Choice1, Choice2, Choice3;
     public bool PlayStation;
     public static PadMap ForName(string name)
@@ -55,14 +55,14 @@ public struct PadMap
             return new PadMap
             {
                 PlayStation = true, Confirm = 1, Back = 2, Punch = 0, Camera = 3,
-                Gps = 4, Horn = 5, Pause = 9, Run = 10, AltGps = 8, Rescue = 10, // L3
+                Gps = 4, Horn = 5, Pause = 9, Run = 10, AltGps = 8, Rescue = 10, Phone = 11, // L3/R3
                 Choice1 = 1, Choice2 = 0, Choice3 = 3
             };
         // Xbox/generico: A0 B1 X2 Y3 LB4 RB5 Back6 Start7 LS8 RS9
         return new PadMap
         {
             PlayStation = false, Confirm = 0, Back = 1, Punch = 2, Camera = 3,
-            Gps = 4, Horn = 5, Pause = 7, Run = 8, AltGps = 6, Rescue = 8, // LS
+            Gps = 4, Horn = 5, Pause = 7, Run = 8, AltGps = 6, Rescue = 8, Phone = 9, // LS/RS
             Choice1 = 0, Choice2 = 2, Choice3 = 3
         };
     }
@@ -273,6 +273,7 @@ public static class Pad
     public static bool GpsDown { get { return BtnDown(Map.Gps) || BtnDown(Map.AltGps); } }
     public static bool HornDown { get { return BtnDown(Map.Horn); } }
     public static bool RescueDown { get { return BtnDown(Map.Rescue); } }
+    public static bool PhoneDown { get { return BtnDown(Map.Phone); } } // clique analogico direito: celular (V9)
     public static bool PauseDown { get { return BtnDown(Map.Pause); } }
     public static bool RunHeld { get { return BtnHeld(Map.Run) || BtnHeld(Map.Gps); } }
     public static bool MenuStartDown { get { return ConfirmDown || BtnDown(Map.Pause); } }

@@ -1,5 +1,19 @@
-CORRIDA DE TRANSITO SIMULADOR - V7
+CORRIDA DE TRANSITO SIMULADOR - V9
 ==================================
+NOVIDADES V9: interacoes em PAINEL 3D FLUTUANTE (acidente e
+abastecimento), VELOCIMETRO novo em arco com agulha e limite
+marcado, CELULAR do jogador [M ou clique do analogico direito]
+com GPS/socorro/objetivo/placar/personalizar, GUARDAS de
+transito que multam celular ao volante (-70) e adesivos na
+tela mostrando quem pode interagir perto de voce.
+NOVIDADES V8: CAMELO na calcada vendendo (devagar perto = +15,
+bater = -60), CACHORRO latindo e correndo atras (calma = +20,
+nunca atropelavel), OUTDOORS engracados, AVIAO com faixa de
+desafio (20s sem multa = +100), POLICIA: infracoes sobem o
+procurado (estrelas), encoste e coopere p/ multa menor,
+TREM com cancela (esperar = +30, furar = -80), LOMBADAS,
+MALABARISTA no semaforo [E], personagens mais bonitos e
+GARAGEM [V] p/ personalizar carro e personagem (tudo liberado).
 Nao vence quem chega primeiro: vence quem chega com MAIS PONTOS
 respeitando as leis de transito!
 
