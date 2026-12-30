@@ -224,9 +224,7 @@ public static class Pad
             PadMath.TriggersPS(Axis("PadAxis3"), Axis("PadAxis4"), out throttle, out brake);
             if (BtnHeld(7)) throttle = 1f; // R2 digital (alguns drivers)
             if (BtnHeld(6)) brake = 1f;    // L2 digital
-            float ry = PadMath.Deadzone(Axis("PadAxis5"));
-            if (ry > 0.1f) throttle = Mathf.Max(throttle, ry);
-            if (ry < -0.1f) brake = Mathf.Max(brake, -ry);
+            // V7: analogico direito e da CAMERA de rotacao (sem reserva de pedal).
         }
         else
         {
@@ -235,12 +233,33 @@ public static class Pad
             // podem vir trocados e inverteriam o pedal. Quem tiver problema
             // usa a tela "Calibrar controle" do menu.
             PadMath.TriggersXbox(Axis("PadAxis2"), out throttle, out brake);
-            float ry = PadMath.Deadzone(Axis("PadAxis4")); // analogico direito Y (reserva)
-            if (ry > 0.1f) throttle = Mathf.Max(throttle, ry);
-            if (ry < -0.1f) brake = Mathf.Max(brake, -ry);
+            // V7: analogico direito e da CAMERA de rotacao (sem reserva de pedal).
         }
         if (throttle < 0.04f) throttle = 0f;
         if (brake < 0.04f) brake = 0f;
+    }
+
+    // Analogico DIREITO (camera de rotacao V7). Xbox/generico: eixos 4/5
+    // (PadAxis3/PadAxis4); PlayStation: eixo 3 = RX (PadAxis2), eixo 6 = RY
+    // (PadAxis5). Se a calibracao do controle generico amarrou algum desses
+    // eixos a acelerar/frear/virar, o componente e zerado (sem conflito).
+    public static Vector2 RightStick
+    {
+        get
+        {
+            LoadCalibration();
+            int ix = Map.PlayStation ? 2 : 3;
+            int iy = Map.PlayStation ? 5 : 4;
+            float x = PadMath.Deadzone(Axis(AxisNames[ix]), 0.15f);
+            float y = -PadMath.Deadzone(Axis(AxisNames[iy]), 0.15f); // cima = +1
+            if (calibOn)
+            {
+                if (steerAxis == ix || (gasIsAxis && gasIdx == ix) || (brakeIsAxis && brakeIdx == ix)) x = 0f;
+                if (steerAxis == iy || (gasIsAxis && gasIdx == iy) || (brakeIsAxis && brakeIdx == iy)) y = 0f;
+            }
+            Vector2 v = new Vector2(x, y);
+            return v.magnitude > 1f ? v.normalized : v;
+        }
     }
 
     // --- Botoes (contextuais, mesmo significado nos dois layouts) ---

@@ -1,4 +1,4 @@
-CORRIDA DE TRANSITO SIMULADOR - V6.1
+CORRIDA DE TRANSITO SIMULADOR - V7
 ==================================
 Nao vence quem chega primeiro: vence quem chega com MAIS PONTOS
 respeitando as leis de transito!
@@ -16,6 +16,18 @@ de longe qual e o seu sinal. Transito INTENSO no Centro e na
 Av. Comercial: manchas laranja no minimapa mostram onde esta
 congestionado. Nos bloqueios tem MULTIDAO nas calcadas: cortar
 pela calcada e arriscado, lento e ainda da multa!
+
+
+NOVIDADES V7
+------------
+- Ponto de onibus saiu do meio da via: agora fica na calcada,
+  no meio da quadra (era um erro de posicao nos cruzamentos).
+- CAMERA DE ROTACAO: segure o BOTAO DIREITO do mouse e mova
+  para olhar ao redor do carro (e a pe). No controle, use o
+  ANALOGICO DIREITO. Soltou, a camera volta sozinha pra tras.
+- Ceu de verdade (foto HDRI gratuita CC0 da Poly Haven) e
+  asfalto/calcada/concreto com textura fotografica gratuita
+  (ambientCG, CC0). Luz e sombras recalibradas.
 
 COMO JOGAR
 ----------

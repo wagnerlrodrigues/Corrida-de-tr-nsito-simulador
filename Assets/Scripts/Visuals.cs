@@ -93,8 +93,8 @@ public static class Visuals
         if (paintCache.TryGetValue(k, out m)) return m;
         m = U.BaseMat();
         m.color = c;
-        m.SetFloat("_Glossiness", 0.82f);
-        m.SetFloat("_Metallic", 0.35f);
+        m.SetFloat("_Glossiness", 0.84f);
+        m.SetFloat("_Metallic", 0.5f);
         paintCache[k] = m;
         return m;
     }
@@ -114,9 +114,9 @@ public static class Visuals
         if (glassMat == null)
         {
             glassMat = U.BaseMat();
-            glassMat.color = new Color(0.07f, 0.12f, 0.19f);
-            glassMat.SetFloat("_Glossiness", 0.95f);
-            glassMat.SetFloat("_Metallic", 0.55f);
+            glassMat.color = new Color(0.06f, 0.08f, 0.1f);
+            glassMat.SetFloat("_Glossiness", 0.92f);
+            glassMat.SetFloat("_Metallic", 0.2f);
         }
         return glassMat;
     }
@@ -324,16 +324,16 @@ public static class Visuals
             grading.enabled.value = true;
             grading.gradingMode.value = GradingMode.HighDefinitionRange;
             grading.tonemapper.value = Tonemapper.ACES;
-            grading.postExposure.value = 0.25f;
-            grading.contrast.value = 12f;
-            grading.saturation.value = 10f;
-            grading.temperature.value = 4f;
+            grading.postExposure.value = 0.12f;
+            grading.contrast.value = 14f;
+            grading.saturation.value = 8f;
+            grading.temperature.value = 6f;
             grading.tint.value = 0f;
 
             var bloom = profile.AddSettings<Bloom>();
             bloom.enabled.value = true;
-            bloom.intensity.value = 0.55f;
-            bloom.threshold.value = 1.05f;
+            bloom.intensity.value = 0.3f;
+            bloom.threshold.value = 1.12f;
             bloom.softKnee.value = 0.6f;
             bloom.diffusion.value = 6f;
 
@@ -345,8 +345,8 @@ public static class Visuals
             var ao = profile.AddSettings<AmbientOcclusion>();
             ao.enabled.value = true;
             ao.mode.value = AmbientOcclusionMode.ScalableAmbientObscurance;
-            ao.intensity.value = 0.75f;
-            ao.radius.value = 0.45f;
+            ao.intensity.value = 0.5f;
+            ao.radius.value = 0.4f;
             ao.quality.value = AmbientOcclusionQuality.Medium;
 
             var volGo = new GameObject("PostProcessVolume");
@@ -355,7 +355,7 @@ public static class Visuals
             vol.priority = 10f;
             vol.profile = profile;
             PostActive = true;
-            PostInfo = "PostProcessing v2: grading HDR, bloom 0.55/thr1.05, vignette 0.22, AO MSVO medio, SMAA; motion blur off";
+            PostInfo = "PostProcessing v2: grading HDR ACES exp0.12, bloom 0.3/thr1.12, vignette 0.22, AO MSVO 0.5, SMAA; motion blur off";
         }
         catch (System.Exception e)
         {

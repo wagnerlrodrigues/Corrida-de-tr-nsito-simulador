@@ -21,15 +21,23 @@ public static class CorridaEditor
         {
             var so = new SerializedObject(gs);
             var arr = so.FindProperty("m_AlwaysIncludedShaders");
-            bool found = false;
-            for (int i = 0; i < arr.arraySize; i++)
-                if (arr.GetArrayElementAtIndex(i).objectReferenceValue == Shader.Find("Standard")) found = true;
-            if (!found)
+            // Standard (materiais por codigo) + Skybox/Panoramic (ceu HDRI V7):
+            // sem isto o shader stripping remove o Panoramic do build e o ceu
+            // some no player (achado no teste headless da V7).
+            foreach (string shName in new[] { "Standard", "Skybox/Panoramic" })
             {
-                arr.InsertArrayElementAtIndex(arr.arraySize);
-                arr.GetArrayElementAtIndex(arr.arraySize - 1).objectReferenceValue = Shader.Find("Standard");
-                so.ApplyModifiedProperties();
+                var sh = Shader.Find(shName);
+                if (sh == null) continue;
+                bool found = false;
+                for (int i = 0; i < arr.arraySize; i++)
+                    if (arr.GetArrayElementAtIndex(i).objectReferenceValue == sh) found = true;
+                if (!found)
+                {
+                    arr.InsertArrayElementAtIndex(arr.arraySize);
+                    arr.GetArrayElementAtIndex(arr.arraySize - 1).objectReferenceValue = sh;
+                }
             }
+            so.ApplyModifiedProperties();
         }
         // V6: import settings das texturas PBR e modelos Blender
         foreach (string guid in AssetDatabase.FindAssets("t:Texture2D", new[] { "Assets/Resources/Textures" }))
@@ -41,9 +49,9 @@ public static class CorridaEditor
             bool isMs = path.Contains("_ms");
             imp.textureType = isNormal ? TextureImporterType.NormalMap : TextureImporterType.Default;
             imp.sRGBTexture = !isNormal && !isMs;
-            imp.wrapMode = TextureWrapMode.Repeat;
+            imp.wrapMode = path.Contains("sky_hdri") ? TextureWrapMode.Clamp : TextureWrapMode.Repeat;
             imp.filterMode = FilterMode.Trilinear;
-            imp.anisoLevel = 6;
+            imp.anisoLevel = 8;
             imp.mipmapEnabled = true;
             imp.SaveAndReimport();
         }
@@ -176,6 +184,10 @@ public static class CorridaEditor
         else if (shotMode == "traffic" || shotMode == "carclose" || shotMode == "station")
         {
             game.SetupV6Shot(shotMode);
+        }
+        else if (shotMode == "busstop" || shotMode == "orbit")
+        {
+            game.SetupV7Shot(shotMode);
         }
         else if (shotMode.StartsWith("sign") || shotMode.StartsWith("shop") || shotMode.StartsWith("cp"))
         {

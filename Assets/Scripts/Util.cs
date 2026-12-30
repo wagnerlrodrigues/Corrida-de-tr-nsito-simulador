@@ -198,6 +198,22 @@ public static class U
         smokeMat.renderQueue = 3100;
         return smokeMat;
     }
+    static Material blobMat;
+    // Sombra de contato translucida (blob) p/ props/pedestres nao flutuarem.
+    public static Material BlobMaterial()
+    {
+        if (blobMat != null) return blobMat;
+        blobMat = BaseMat();
+        blobMat.color = new Color(0.02f, 0.03f, 0.05f, 0.34f);
+        blobMat.SetFloat("_Mode", 3f);
+        blobMat.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+        blobMat.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+        blobMat.SetInt("_ZWrite", 0);
+        blobMat.DisableKeyword("_ALPHATEST_ON"); blobMat.EnableKeyword("_ALPHABLEND_ON");
+        blobMat.renderQueue = 2930;
+        blobMat.SetFloat("_Glossiness", 0f);
+        return blobMat;
+    }
     public static Material SkidMaterial()
     {
         if (skidMat != null) return skidMat;

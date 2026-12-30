@@ -103,6 +103,23 @@ public static class City
     public static List<string> EventSlots = new List<string>(); // onde cada obstaculo caiu (trecho/aresta)
     public static List<ChicaneZone> Chicanes = new List<ChicaneZone>();
     public static List<EventCenter> EventCenters = new List<EventCenter>();
+    // Props de calcada (ponto de onibus, lixeira, hidrante, poste, placa,
+    // banco): posicoes registradas p/ teste garantir nenhum sobre a pista.
+    public static List<Vector3> SidewalkProps = new List<Vector3>();
+    public static List<string> SidewalkPropNames = new List<string>();
+    public static void RegisterProp(string name, Vector3 p)
+    { SidewalkProps.Add(p); SidewalkPropNames.Add(name); }
+    // Ponto esta sobre uma via (retangulo das ruas + margem)?
+    public static bool OnRoad(Vector3 p, float margin = 0.8f)
+    {
+        float half = RoadW / 2f + margin;
+        foreach (float c in Coords)
+        {
+            if (Mathf.Abs(p.x - c) < half && Mathf.Abs(p.z) < WorldHalf) return true;
+            if (Mathf.Abs(p.z - c) < half && Mathf.Abs(p.x) < WorldHalf) return true;
+        }
+        return false;
+    }
     public static float RouteOverlapPercent; // % da rota do circuito que repete rua
     public static int RouteEdgesTotal, RouteEdgesRepeated;
     public static float RouteLengthNoEvents; // rota otima sem bloqueios (p/ medir o desvio)
@@ -370,11 +387,11 @@ public static class City
     // V6: superficies PBR com texturas 1024 geradas (Tools/textures).
     static Material RoadMat()
     {
-        return Visuals.Pbr("asphalt", Color.white, new Vector2(2f, 110f));
+        return Visuals.Pbr("asphalt", Color.white, new Vector2(2.5f, 140f));
     }
     static Material SidewalkMat(Color tint)
     {
-        return Visuals.Pbr("sidewalk", tint, new Vector2(30f, 30f));
+        return Visuals.Pbr("sidewalk", tint, new Vector2(18f, 18f));
     }
     static Material ZebraMat()
     {
@@ -430,8 +447,26 @@ public static class City
         Object.Destroy(p.GetComponent<Collider>());
     }
     // Ceu gradiente procedural (horizonte quente -> azul no topo)
+    public static bool HdriSkyActive;
     static void BuildSky()
     {
+        // V7: HDRI CC0 Poly Haven (Kloofendal 48d Partly Cloudy Pure Sky 2K,
+        // Tools/textures/import_cc0.py) como skybox panoramico + reflexo do
+        // ambiente. Sem o arquivo (clone limpo), cai no gradiente procedural.
+        var hdri = Resources.Load<Texture2D>("Textures/sky_hdri");
+        var skyShader = Shader.Find("Skybox/Panoramic");
+        if (hdri != null && skyShader != null)
+        {
+            var skyMat = U.BaseMat();
+            skyMat.shader = skyShader;
+            skyMat.SetTexture("_MainTex", hdri);
+            skyMat.SetFloat("_Exposure", 0.78f);
+            skyMat.SetFloat("_Rotation", 118f); // sol do HDRI ~ direcao do nosso sol
+            RenderSettings.skybox = skyMat;
+            HdriSkyActive = true;
+            return;
+        }
+        HdriSkyActive = false;
         var tex = new Texture2D(1, 256);
         for (int y = 0; y < 256; y++)
         {
@@ -456,6 +491,7 @@ public static class City
     {
         Root = new GameObject("Cidade").transform;
         Blocked.Clear(); Stations.Clear(); NoPark.Clear(); EventNames.Clear(); EventSlots.Clear(); Chicanes.Clear(); EventCenters.Clear();
+        SidewalkProps.Clear(); SidewalkPropNames.Clear();
         clouds.Clear(); jets.Clear(); swayTrees.Clear(); lastPhase = -1;
         lightR = new Renderer[N * N][][];
         lightGroups = new Transform[N * N][]; lightBasePos = new Vector3[N * N][];
@@ -465,20 +501,21 @@ public static class City
 
         // Luz/ceu V5 (consenso Gemini+Claude+Codex): Trilight, sol quente,
         // fog alinhado ao culling (esconde pop-in), sombras mais curtas/nitidas.
-        RenderSettings.fog = true; RenderSettings.fogColor = new Color(0.78f, 0.86f, 0.95f);
+        RenderSettings.fog = true; RenderSettings.fogColor = new Color(0.79f, 0.85f, 0.9f);
         RenderSettings.fogMode = FogMode.Linear;
-        RenderSettings.fogStartDistance = 260f; RenderSettings.fogEndDistance = 720f;
+        RenderSettings.fogStartDistance = 240f; RenderSettings.fogEndDistance = 680f;
         RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Trilight;
-        RenderSettings.ambientSkyColor = new Color(0.55f, 0.68f, 0.88f);
-        RenderSettings.ambientEquatorColor = new Color(0.72f, 0.68f, 0.6f);
-        RenderSettings.ambientGroundColor = new Color(0.36f, 0.34f, 0.3f);
-        QualitySettings.shadowDistance = 150f;
+        RenderSettings.ambientSkyColor = new Color(0.5f, 0.66f, 0.84f);
+        RenderSettings.ambientEquatorColor = new Color(0.85f, 0.82f, 0.77f);
+        RenderSettings.ambientGroundColor = new Color(0.29f, 0.3f, 0.32f);
+        QualitySettings.shadowDistance = 120f;
         QualitySettings.shadowCascades = 2;
+        QualitySettings.anisotropicFiltering = AnisotropicFiltering.ForceEnable; // Claude V7
         BuildSky();
         var sun = new GameObject("Sol").AddComponent<Light>();
-        sun.type = LightType.Directional; sun.intensity = 1.15f; sun.color = new Color(1f, 0.94f, 0.82f);
-        sun.shadows = LightShadows.Soft; sun.shadowStrength = 0.58f; sun.transform.rotation = Quaternion.Euler(50f, -32f, 0f);
-        sun.shadowBias = 0.02f; sun.shadowNormalBias = 0.25f;
+        sun.type = LightType.Directional; sun.intensity = 1.3f; sun.color = new Color(1f, 0.945f, 0.84f);
+        sun.shadows = LightShadows.Soft; sun.shadowStrength = 0.72f; sun.transform.rotation = Quaternion.Euler(46f, -34f, 0f);
+        sun.shadowBias = 0.03f; sun.shadowNormalBias = 0.4f;
         Visuals.BuildReflectionProbes(Root);
 
         var ground = U.Box(Root, "Grama", new Vector3(0, -0.55f, 0), new Vector3(1700, 1, 1700), new Color(0.32f, 0.56f, 0.3f)); // colisor = chao dos carros
@@ -490,7 +527,7 @@ public static class City
             hill.transform.localScale = new Vector3(hill.transform.localScale.x, 40f, hill.transform.localScale.z);
             hill.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
         }
-        for (int i = 0; i < 14; i++)
+        for (int i = 0; i < (HdriSkyActive ? 0 : 14); i++)
         {
             var cl = new GameObject("Nuvem").transform; cl.SetParent(Root, false);
             cl.position = new Vector3(rnd.Next(-560, 560), 95 + rnd.Next(0, 30), rnd.Next(-560, 560));
@@ -615,11 +652,15 @@ public static class City
                     StreetProp("prop_hydrant", new Vector3(c - RoadW / 2f - 2.2f, 0, d + RoadW / 2f + 2.2f), 0f);
             }
         }
+        // V7 (bug do playtest): t andava de -266 em passos de 152 = exatamente
+        // as coordenadas das ruas TRANSVERSAIS (-266,-114,38,190), entao o
+        // ponto de onibus nascia no meio do cruzamento/via transversal.
+        // Agora t = centros de quarteirao (meio da quadra, sobre a calcada).
         foreach (float c in new[] { -342f, 38f })
-            for (float t = -266f; t <= 266f; t += 152f)
+            foreach (float t in new[] { -228f, -76f, 76f, 228f })
                 StreetProp("prop_busstop", new Vector3(c + RoadW / 2f + 3.2f, 0, t), -90f);
         foreach (float c in new[] { -190f, -38f, 114f })
-            for (float t = -266f; t <= 266f; t += 152f)
+            foreach (float t in new[] { -228f, -76f, 76f, 228f })
                 StreetProp("prop_busstop", new Vector3(t, 0, c - RoadW / 2f - 3.2f), 0f);
         // Entorno da cidade
         for (float t = -342f; t <= 342f; t += 38f)
@@ -764,6 +805,7 @@ public static class City
             Tree(center + new Vector3(rnd.Next(-26, 27), 0, rnd.Next(-26, 27)));
         for (int i = 0; i < 2; i++)
         {
+            RegisterProp("prop_bench", center + new Vector3(-8f + i * 16f, 0, 4f));
             var bench = Visuals.SpawnModel("prop_bench", Root, Color.white);
             if (bench != null) bench.transform.position = center + new Vector3(-8f + i * 16f, 0.18f, 4f);
             else U.Box(Root, "BancoParque", center + new Vector3(-8f + i * 16f, 0.55f, 4f), new Vector3(3.2f, 0.35f, 1f),
@@ -817,6 +859,7 @@ public static class City
     }
     static void Lamp(Vector3 p)
     {
+        RegisterProp("prop_lamp", p);
         var lampModel = Visuals.SpawnModel("prop_lamp", Root, Color.white);
         if (lampModel != null)
         {
@@ -832,8 +875,21 @@ public static class City
     }
     static void StreetProp(string model, Vector3 p, float yaw)
     {
+        RegisterProp(model, p);
         var m = Visuals.SpawnModel(model, Root, Color.white);
         if (m == null) return;
+        // Sombra de contato (blob) sob o prop: sem ela o objeto "flutua"
+        // (diagnostico Gemini V7). Quad escuro translucido rente ao chao.
+        float blobR = model == "prop_busstop" ? 2.6f : 0.85f;
+        var blob = GameObject.CreatePrimitive(PrimitiveType.Quad);
+        blob.name = "BlobSombra"; blob.transform.SetParent(Root, false);
+        blob.transform.position = new Vector3(p.x, 0.21f, p.z);
+        blob.transform.rotation = Quaternion.Euler(90f, yaw, 0);
+        blob.transform.localScale = new Vector3(blobR * 2f, blobR * 1.5f, 1f);
+        blob.GetComponent<Renderer>().sharedMaterial = U.BlobMaterial();
+        blob.GetComponent<Renderer>().shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+        blob.GetComponent<Renderer>().receiveShadows = false;
+        Object.Destroy(blob.GetComponent<Collider>());
         m.transform.position = p;
         m.transform.rotation = Quaternion.Euler(0, yaw, 0);
         foreach (var r in m.GetComponentsInChildren<Renderer>(true))
@@ -841,6 +897,7 @@ public static class City
     }
     static void SpeedSign(Vector3 p, int limit, float yaw)
     {
+        RegisterProp("placa" + limit, p);
         var g = new GameObject("Placa" + limit); g.transform.SetParent(Root, false);
         g.transform.position = p; g.transform.rotation = Quaternion.Euler(0, yaw, 0);
         U.Cyl(g.transform, "Poste", Vector3.up * 1.4f, 0.07f, 2.8f, new Color(0.5f, 0.5f, 0.52f), false);
@@ -949,7 +1006,7 @@ public static class City
     {
         var g = new GameObject("Posto"); g.transform.SetParent(Root, false); g.transform.position = center;
         var patio = U.Box(g.transform, "Patio", Vector3.up * 0.12f, new Vector3(62, 0.24f, 62), new Color(0.62f, 0.63f, 0.66f), false);
-        patio.GetComponent<Renderer>().sharedMaterial = Visuals.Pbr("concrete", Color.white, new Vector2(18f, 18f));
+        patio.GetComponent<Renderer>().sharedMaterial = Visuals.Pbr("concrete", new Color(0.8f, 0.8f, 0.82f), new Vector2(18f, 18f));
         var loja = U.Box(g.transform, "LojaPosto", new Vector3(0, 2.6f, 20f), new Vector3(30, 5.2f, 9), Color.white);
         loja.GetComponent<Renderer>().sharedMaterial = Visuals.FacadePbr('M', new Color(1f, 0.85f, 0.7f));
         U.Box(g.transform, "Letreiro", new Vector3(0, 5.7f, 15.3f), new Vector3(22, 1.5f, 0.4f), new Color(0.9f, 0.25f, 0.15f), false, 0.4f);

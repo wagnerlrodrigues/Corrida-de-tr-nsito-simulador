@@ -30,6 +30,13 @@ Jogo de corrida em que **não vence quem chega primeiro — vence quem chega com
 - **Bots disputáveis:** perfis humanos por piloto (aceleração/freada/curva/limite da via/erro de rota), freada antecipada no vermelho, eventos sintéticos bem mais raros, bot também paga acidente, parar no vermelho +60 → **+30** e chegada +500 → **+250 + bônus de tempo até +150**. Meta provada em simulação: bots ~10–12 min e ~1.800–2.300 pts; humano cuidadoso consegue vencer, descuidado fica atrás.
 - **Print sem engasgo:** captura leve em JPEG qualidade 75, largura máxima 1280 px, `AsyncGPUReadback` e escrita em thread separada (antes PNG tela cheia síncrono derrubava o FPS mínimo para ~10 no segundo do print). HUD continua legível; fallback PNG se o readback não estiver disponível.
 
+## V7 — ponto de ônibus na calçada, câmera de rotação e assets CC0 (2026-12-30)
+
+- **Ponto de ônibus fora da pista:** a causa era aritmética — os pontos andavam de -266 em passos de 152, caindo exatamente nas coordenadas das ruas transversais, ou seja, no meio dos cruzamentos. Agora ficam no meio da quadra, sobre a calçada. Todos os props de calçada (ponto de ônibus, lixeira, hidrante, poste, placa, banco) são registrados e um teste automatizado garante **nenhum sobre a pista**.
+- **Câmera de rotação (olhar ao redor):** segure o **botão direito do mouse** e mova, ou use o **analógico direito** do controle, para girar a câmera ao redor do carro (e do personagem a pé). Ao soltar, ela volta suavemente para trás. Pitch limitado (não atravessa o chão), colisão da câmera com prédios ao orbitar, sem conflito com look-ahead/FOV dinâmico; em diálogo/abastecimento/menu a câmera livre desliga. A reserva de pedal no analógico direito foi removida (ele é da câmera agora; gatilhos/calibração continuam valendo).
+- **Assets CC0 gratuitos** (licença CC0 1.0, fontes oficiais, script regenerável `Tools/textures/import_cc0.py`): céu **HDRI Poly Haven "Kloofendal 48d Partly Cloudy (Pure Sky)" 2K** (skybox + reflexo; nuvens de esfera removidas quando o HDRI está presente; sem o arquivo cai no gradiente procedural) e texturas **ambientCG 1K** — Asphalt012 (asfalto), PavingStones092 (calçada, AO embutido) e Concrete034 (concreto/pátio) — convertidas para albedo/normal/metallic-smoothness do jogo. Sombra de contato (blob) sob props de rua. Luz/fog/pós recalibrados com valores cruzados das IAs do Wagner (Gemini, Claude e Codex consultados com prints/descrição): sol quente 1,3, sombras 120 m, anisotropic forçado, ACES exposição 0,12, bloom 0,3, AO 0,5. O semáforo flutuante grande foi mantido (pedido do Wagner na V4, legibilidade), apesar de duas IAs sugerirem poste em escala real.
+- Binários dos assets (HDRI/texturas) podem não viajar no snapshot do GitHub: clone limpo roda `python3 Tools/textures/import_cc0.py` (baixa das fontes oficiais) ou usa o fallback procedural.
+
 ## Prints e telemetria do playtest (monitoramento)
 
 Para o Mestre acompanhar o playtest remotamente (via SSH) sem o Wagner precisar mandar screenshot: o jogo salva **prints automáticos da tela inteira (com HUD, JPEG leve de até 1280 px) a cada 20 s durante a corrida** (mais um na largada) e um **log de telemetria** na pasta de **Imagens do usuário** (`Pictures\CorridaTransito`; no PC do Wagner, cuja pasta Imagens é redirecionada para o OneDrive: `C:\Users\wagne\OneDrive\Imagens\CorridaTransito\`):
@@ -53,6 +60,8 @@ Para o Mestre acompanhar o playtest remotamente (via SSH) sem o Wagner precisar 
 | Espaço | Freio de mão |
 | H | Buzina (pedestres fogem!) |
 | C | Trocar câmera (atrás / perto / de cima) |
+| Botão direito do mouse (segurar) + mover | Girar a câmera ao redor do carro/personagem (soltar = volta) |
+| Analógico direito | Girar a câmera ao redor do carro/personagem (soltar = volta) |
 | F | Descer / subir do carro |
 | E | Interagir (bomba de gasolina) |
 | G | Alternar GPS: rota da corrida ⇄ posto mais próximo |

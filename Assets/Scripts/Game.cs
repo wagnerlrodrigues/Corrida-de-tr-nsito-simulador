@@ -131,6 +131,42 @@ public class Game : MonoBehaviour
     GUIStyle title, big, mid, small, feedStyle, btn;
     Texture2D whiteTex, circleTex, arrowTex;
     float camYaw;
+    // Camera de rotacao (orbit/look-around V7): offset de yaw/pitch sobre a
+    // camera de perseguicao. Segurar botao direito do mouse + mover, ou
+    // analogico direito; ao soltar, volta suave p/ tras do carro/personagem.
+    float orbitYaw, orbitPitch, orbitBlend;
+    public float OrbitYaw { get { return orbitYaw; } }
+    public float OrbitPitch { get { return orbitPitch; } }
+    public bool OrbitActive { get { return orbitBlend > 0.02f; } }
+    public const float OrbitPitchMin = -12f, OrbitPitchMax = 38f;
+    // Passo da orbita (logica pura/testavel): mouseDelta em pixels,
+    // stick -1..1 (cima = +y). Sem entrada, decai exponencial p/ zero.
+    public void OrbitStep(float dt, bool mouseHeld, Vector2 mouseDelta, Vector2 stick)
+    {
+        bool active = mouseHeld || stick.magnitude > 0.01f;
+        if (mouseHeld)
+        {
+            orbitYaw += mouseDelta.x * 0.16f;
+            orbitPitch -= mouseDelta.y * 0.13f; // mouse p/ cima = olhar p/ cima
+        }
+        if (stick.magnitude > 0.01f)
+        {
+            orbitYaw += stick.x * 150f * dt;
+            orbitPitch -= stick.y * 110f * dt;
+        }
+        if (!active)
+        {
+            float k = Mathf.Exp(-dt / 0.45f); // retorno suave (Codex: tau 0,45 s)
+            orbitYaw *= k; orbitPitch *= k;
+            if (Mathf.Abs(orbitYaw) < 0.05f) orbitYaw = 0f;
+            if (Mathf.Abs(orbitPitch) < 0.05f) orbitPitch = 0f;
+        }
+        orbitYaw = Mathf.Clamp(orbitYaw, -175f, 175f);
+        orbitPitch = Mathf.Clamp(orbitPitch, OrbitPitchMin, OrbitPitchMax);
+        float target = (active || Mathf.Abs(orbitYaw) > 0.5f || Mathf.Abs(orbitPitch) > 0.5f) ? 1f : 0f;
+        orbitBlend = Mathf.MoveTowards(orbitBlend, target, dt * 3.5f);
+    }
+    public void ResetOrbit() { orbitYaw = 0f; orbitPitch = 0f; orbitBlend = 0f; }
     // calibracao do controle
     int calibStep; float calibTimer, calibHoldT; bool calibWaitRelease;
     float[] calibBaseline; bool[] calibBtnBase;
@@ -1511,11 +1547,20 @@ public class Game : MonoBehaviour
         }
         float back = OnFoot ? 6.5f : (camMode == 1 ? 7.5f : 11.5f);
         float up = OnFoot ? 3.4f : (camMode == 1 ? 3.2f : 5f);
-        Vector3 behind = Quaternion.Euler(0, camYaw, 0) * Vector3.back;
-        desired = target.position + behind * back + Vector3.up * up;
-        desired.y = Mathf.Max(desired.y, 1.6f);
+        // Orbita V7: yaw efetivo = perseguicao + offset; pitch sobe/desce a
+        // camera mantendo a distancia (sem atravessar o chao: y minimo).
+        float dist = Mathf.Sqrt(back * back + up * up);
+        float elev = Mathf.Atan2(up, back) + orbitPitch * orbitBlend * Mathf.Deg2Rad;
+        elev = Mathf.Clamp(elev, 0.03f, 1.25f);
+        Vector3 behind = Quaternion.Euler(0, camYaw + orbitYaw * orbitBlend, 0) * Vector3.back;
+        desired = target.position + behind * (Mathf.Cos(elev) * dist) +
+                  Vector3.up * (Mathf.Sin(elev) * dist);
+        desired.y = Mathf.Max(desired.y, 1.4f);
         float lookAhead = OnFoot ? 1.2f : 7f + Mathf.Clamp01(Player.Kmh / 74f) * 5f;
-        look = target.position + Vector3.up * 1.5f + target.forward * lookAhead;
+        // Orbitando, olha p/ o carro/personagem (sem look-ahead p/ frente);
+        // mistura suave conforme orbitBlend p/ nao dar puxao ao soltar.
+        look = target.position + Vector3.up * 1.5f +
+               target.forward * lookAhead * (1f - orbitBlend);
     }
     // Enquadra a camera IMEDIATAMENTE atras do alvo (descer/subir do carro,
     // trocar de modo): sem transicao longa vindo de cima/diagonal.
@@ -1524,6 +1569,7 @@ public class Game : MonoBehaviour
         if (cam == null || Player == null) return;
         Transform target = OnFoot && driver != null ? driver.Go.transform : Player.transform;
         camYaw = target.eulerAngles.y;
+        ResetOrbit();
         Vector3 desired, look;
         CameraDesired(out desired, out look);
         cam.transform.position = desired;
@@ -1534,6 +1580,18 @@ public class Game : MonoBehaviour
     }
     void UpdateCamera(float dt)
     {
+        // Orbita V7: so dirigindo/a pe na corrida ou largada; em dialogo,
+        // abastecimento, menu e pausa a entrada e ignorada e a camera volta.
+        bool orbitAllowed = (State == GameState.Racing || State == GameState.Countdown) && camMode != 2;
+        if (orbitAllowed && TestMode == null)
+        {
+            bool mouseHeld = Input.GetMouseButton(1);
+            Vector2 mouseDelta = mouseHeld
+                ? new Vector2(Input.GetAxis("Mouse X"), Input.GetAxis("Mouse Y")) * 14f
+                : Vector2.zero;
+            OrbitStep(dt, mouseHeld, mouseDelta, Pad.RightStick);
+        }
+        else OrbitStep(dt, false, Vector2.zero, Vector2.zero);
         // FOV punch suave em alta velocidade (Gemini)
         if (cam != null)
         {
@@ -1567,6 +1625,19 @@ public class Game : MonoBehaviour
         camYaw = Mathf.LerpAngle(camYaw, target.eulerAngles.y, dt * (OnFoot ? 4.5f : 3.2f));
         Vector3 desired, look;
         CameraDesired(out desired, out look);
+        if (orbitBlend > 0.02f)
+        {
+            // SphereCast alvo->camera: aproxima se houver predio/parede no
+            // caminho (Codex). So orbitando; perseguicao normal intacta.
+            Vector3 pivot = target.position + Vector3.up * 1.5f;
+            Vector3 toCam = desired - pivot;
+            float len = toCam.magnitude;
+            RaycastHit hit;
+            if (len > 0.5f && Physics.SphereCast(pivot, 0.35f, toCam / len, out hit, len,
+                    ~0, QueryTriggerInteraction.Ignore) && hit.distance > 0.5f)
+                desired = pivot + toCam / len * Mathf.Max(1.6f, hit.distance - 0.25f);
+            desired.y = Mathf.Max(desired.y, 1.2f);
+        }
         float posK = 1f - Mathf.Exp(-dt * (OnFoot ? 9f : 5.2f)); // amortecimento exponencial (sem tranco)
         cam.transform.position = Vector3.Lerp(cam.transform.position, desired, posK);
         Quaternion lookRot = Quaternion.LookRotation(look - cam.transform.position, Vector3.up);
@@ -1851,12 +1922,14 @@ public class Game : MonoBehaviour
             "dos bloqueios. Transito intenso no Centro/Av. Comercial (laranja no mapa).\n\n" +
             "TECLADO: W/S acelera/freia - A/D vira - Espaco freio de mao - H buzina\n" +
             "C camera - F desce/sobe - E interage - G GPS p/ posto - T socorro - Esc pausa\n" +
+            "Olhar ao redor: SEGURE o botao DIREITO do mouse e mova (solta = volta)\n" +
             "A pe: WASD anda (Shift corre), J/clique soco (perde pontos!)\n\n" +
             "CONTROLE (Xbox / PlayStation / generico): analogico esquerdo vira/anda\n" +
             "Controle generico ou pedal invertido? Botao CALIBRAR CONTROLE (K) resolve.\n" +
             "RT/R2 acelera - LT/L2 freia/re - X/Quadrado freio de mao e soco\n" +
             "A/X interage/confirma - B/Circulo desce/sobe do carro - Y/Triangulo camera\n" +
             "LB/L1 GPS p/ posto - RB/R1 buzina - Start/Options pausa e comeca\n" +
+            "Analogico DIREITO gira a camera ao redor do carro (solta = volta)\n" +
             "Acidente: A/X desculpas, X/Quadrado culpar, Y/Triangulo policia\n\n" +
             "PONTUACAO NOVA (recompensa maior!): checkpoint +" + ScoreCheckpoint +
             ", parar no vermelho +" + ScoreStopRed + ",\n" +
@@ -2249,6 +2322,7 @@ public class Game : MonoBehaviour
         RunV5Tests();
         RunV6Tests();
         RunCaptureTests();
+        RunV7Tests();
         State = GameState.Racing; RaceStarted = true; CanDrive = true;
         City.SetStartSignal(0);
         if (TestMode == "ambulance")
@@ -2694,6 +2768,66 @@ public class Game : MonoBehaviour
             TestAssert(!fps.Overlaps(points) && !fps.Overlaps(minimap) && fps.y > points.yMax,
                 "HUD V6.1: FPS sem sobreposicao em " + (int)res.x + "x" + (int)res.y +
                 " (fps y=" + fps.y.ToString("0") + ", minimapa y=" + minimap.y.ToString("0") + ")");
+        }
+    }
+    // Testes V7: props fora da pista (bug do ponto de onibus), camera de
+    // rotacao (orbita/clamp/retorno) e ceu HDRI/fallback.
+    void RunV7Tests()
+    {
+        int onRoad = 0; string firstBad = "";
+        for (int i = 0; i < City.SidewalkProps.Count; i++)
+            if (City.OnRoad(City.SidewalkProps[i]))
+            { onRoad++; if (firstBad == "") firstBad = City.SidewalkPropNames[i] + " em " + City.SidewalkProps[i]; }
+        TestAssert(City.SidewalkProps.Count > 150 && onRoad == 0,
+            "V7 props: " + City.SidewalkProps.Count + " props de calcada registrados, " +
+            onRoad + " sobre a pista " + firstBad);
+        int busStops = 0;
+        foreach (string n in City.SidewalkPropNames) if (n == "prop_busstop") busStops++;
+        TestAssert(busStops == 20, "V7 ponto de onibus: " + busStops + " pontos, todos no meio da quadra (calcada)");
+        // Orbita com mouse: gira, pitch clampa, soltar volta p/ tras
+        ResetOrbit();
+        OrbitStep(0.016f, true, new Vector2(200f, 0f), Vector2.zero);
+        TestAssert(OrbitYaw > 25f && OrbitActive,
+            "V7 camera: botao direito + mouse gira ao redor (yaw=" + OrbitYaw.ToString("0") + ")");
+        OrbitStep(0.016f, true, new Vector2(0f, -5000f), Vector2.zero);
+        TestAssert(OrbitPitch <= OrbitPitchMax && OrbitPitch > 30f,
+            "V7 camera: pitch limitado a " + OrbitPitchMax + " (pitch=" + OrbitPitch.ToString("0") + ")");
+        OrbitStep(0.016f, true, new Vector2(0f, 5000f), Vector2.zero);
+        TestAssert(OrbitPitch >= OrbitPitchMin,
+            "V7 camera: pitch nao desce abaixo de " + OrbitPitchMin + " (sem atravessar o chao)");
+        for (int i = 0; i < 240; i++) OrbitStep(1f / 60f, false, Vector2.zero, Vector2.zero);
+        TestAssert(Mathf.Abs(OrbitYaw) < 0.1f && Mathf.Abs(OrbitPitch) < 0.1f && !OrbitActive,
+            "V7 camera: ao soltar volta suave p/ tras do carro (yaw=" + OrbitYaw.ToString("0.0") + ")");
+        // Orbita com analogico direito
+        OrbitStep(0.5f, false, Vector2.zero, new Vector2(1f, 0f));
+        TestAssert(OrbitYaw > 60f, "V7 camera: analogico direito gira (yaw=" + OrbitYaw.ToString("0") + ")");
+        ResetOrbit();
+        TestAssert(RenderSettings.skybox != null,
+            "V7 ceu: skybox ativo (" + (City.HdriSkyActive ? "HDRI CC0 Poly Haven" : "gradiente procedural (fallback)") + ")");
+    }
+    // Cenas p/ screenshot V7: ponto de onibus na calcada e camera orbitando.
+    public void SetupV7Shot(string which)
+    {
+        if (which == "busstop")
+        {
+            // Ponto da Av. x=38, meio da quadra z=-76: camera na pista olhando
+            // p/ a calcada leste, onde o ponto fica (antes: no cruzamento).
+            Player.transform.position = new Vector3(34.9f, 0.4f, -96f);
+            Player.transform.rotation = Quaternion.identity;
+            City.Tick(Player.transform.position);
+            cam.transform.position = new Vector3(30f, 4.5f, -104f);
+            cam.transform.LookAt(new Vector3(47.7f, 1.6f, -76f));
+        }
+        else // orbit: camera girada 125 graus, vendo a lateral/frente do carro
+        {
+            Player.transform.position = new Vector3(41.1f, 0.4f, -120f);
+            Player.transform.rotation = Quaternion.identity;
+            City.Tick(Player.transform.position);
+            camYaw = 0f; orbitYaw = 125f; orbitPitch = 10f; orbitBlend = 1f;
+            Vector3 desired, look;
+            CameraDesired(out desired, out look);
+            cam.transform.position = desired;
+            cam.transform.LookAt(look);
         }
     }
     void RunV4Tests()
