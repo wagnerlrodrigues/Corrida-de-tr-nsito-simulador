@@ -147,7 +147,13 @@ public static class CorridaEditor
         var game = BootEditScene();
         Camera cam = Camera.main;
         City.Tick(Game.Player.transform.position); City.SetStartSignal(0);
-        if (shotMode == "accident")
+        if (shotMode == "grid")
+        {
+            City.Tick(Game.Player.transform.position);
+            cam.transform.position = new Vector3(-342f, 7f, -326f);
+            cam.transform.LookAt(new Vector3(-342f, 1f, -298f));
+        }
+        else if (shotMode == "accident")
         {
             game.SetupAccidentShot();
         }

@@ -373,7 +373,7 @@ public class Car : MonoBehaviour
         Vector3 v = transform.forward * Speed;
         rb.velocity = new Vector3(v.x, rb.velocity.y, v.z);
         rb.angularVelocity = Vector3.zero;
-        if (transform.position.y < -2f) { transform.position = new Vector3(transform.position.x, 1f, transform.position.z); Speed = 0f; }
+        if (transform.position.y < -0.8f) { transform.position = new Vector3(transform.position.x, 0.4f, transform.position.z); rb.velocity = new Vector3(rb.velocity.x, 0f, rb.velocity.z); } // V10.1 rede de seguranca: nunca afundar pelo chao
         UpdateVisualFluid(dt);
         if (visualRoot == null || visualRoot.activeSelf)
         {

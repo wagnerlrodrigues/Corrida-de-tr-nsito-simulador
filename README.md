@@ -4,6 +4,12 @@ Jogo de corrida em que **não vence quem chega primeiro — vence quem chega com
 
 > **V4:** cidade ainda maior (**10×10 cruzamentos**, ruas a cada 76 m) com **6 distritos** de identidade própria (Centro de torres de vidro, Comercial de lojas/toldos/letreiros, Residencial de casinhas/cercas, Industrial de galpões/chaminés/contêineres, Parque com lago e verde denso, Universitário com campus/quadra), **semáforos flutuantes gigantes** (~4 m, tamanho de um carro, sobre a faixa, sem colisão, balançando/pulsando como ícone de mapa), **zonas de trânsito intenso** (Centro e Av. Comercial, manchas laranja no minimapa conforme a densidade real de NPCs), **multidão de pedestres nas calçadas dos bloqueios** (cortar pela calçada é arriscado e multa), circuito pelos distritos com **bônus de novidade no GPS** (rota quase sem repetir ruas: ~3% de repetição nos testes) e **pontuação rebalanceada** (recompensa bem maior, multas mais leves, extrato ganhos × multas no fim). Rota com desvios de ~4,8–5,2 km (mínimo teórico flat-out ~4 min; ruas comuns a 50 km/h e avenidas a 60 para a corrida típica ficar em ~7–9 min). **Multiplayer real ainda não existe** — é o próximo passo planejado.
 
+## V10.1 — correção urgente: chão da cidade (2026-12-30)
+
+- **Bug:** na V10, a limpeza do corredor do trem destruía a "Grama" (caixa 1700×1×1700 cujo colisor é o chão dos carros) porque ela cruza o corredor e tem altura 1. Sem chão, todos os carros caíam pelo asfalto na largada e ficavam invisíveis/imóveis.
+- **Correção:** terreno/chão nunca entra na limpeza nem na contagem do corredor (exclusão por nome — Grama/Colina/Nuvem —, por tamanho >80 m e por estar abaixo do nível da rua). Rede de segurança extra: carro abaixo de y=-0,8 volta p/ y=0,4 com velocidade vertical zerada.
+- **Testes:** asserts novos provam que a Grama com colisor existe após a limpeza e que jogador/bots estão sobre o chão no grid. Fuel pass=149 fail=0, ambulance pass=139 fail=0.
+
 ## V8 — dinâmicas brasileiras (2026-12-30)
 
 - **Camelô na rua:** 6 barracas em calçadas movimentadas com balões vendendo ("Água gelada, 2 reais!"). Passar devagar perto = +15 Direção Defensiva; bater na barraca = -60 e mercadoria no chão.

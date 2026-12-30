@@ -2919,6 +2919,13 @@ public class Game : MonoBehaviour
             "V10 limite: posicao fora da cidade volta p/ dentro (" + cl.x + "," + cl.z + ")");
         TestAssert(ClampToCity(new Vector3(10f, 0, -20f)) == new Vector3(10f, 0, -20f),
             "V10 limite: dentro da cidade nao mexe");
+        var grama = GameObject.Find("Grama");
+        TestAssert(grama != null && grama.GetComponent<Collider>() != null,
+            "V10.1 chao: Grama (colisor do chao) existe apos limpeza do corredor do trem");
+        bool gridOk = Player.transform.position.y > -0.6f && Player.transform.position.y < 1.2f;
+        foreach (var b in Bots) gridOk = gridOk && b.transform.position.y > -0.6f && b.transform.position.y < 1.2f;
+        TestAssert(gridOk, "V10.1 grid: jogador e bots sobre o chao (y jogador=" +
+            Player.transform.position.y.ToString("0.00") + ")");
         TestAssert(MinimapViewRadius >= 200f && MinimapViewRadius <= 340f,
             "V10 minimapa: zoom local heading-up raio " + MinimapViewRadius + " m");
     }

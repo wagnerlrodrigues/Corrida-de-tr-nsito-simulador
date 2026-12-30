@@ -65,6 +65,27 @@ public static class Dyn
     public const float TrainZ = -104f;
     public const float TrainCorridorHalf = 3.4f;
     public static int TrainCorridorCleared;
+    // V10.1: terreno/chao NUNCA entra na limpeza do corredor. A "Grama"
+    // (caixa 1700x1x1700, colisor = chao dos carros) tem altura 1 > 0,6 e
+    // cruza o corredor: a V10 a destruiu e todos os carros cairam pelo
+    // chao na largada (playtest 2026-12-30). Exclui por nome e por tamanho.
+    static bool CorridorExempt(string nm, Bounds b)
+    {
+        if (nm.StartsWith("Calcada") || nm.StartsWith("MeioFio") ||
+            nm.StartsWith("Rua") || nm.StartsWith("Faixa") ||
+            nm.StartsWith("Trilho") || nm.StartsWith("Leito") ||
+            nm.StartsWith("Dormente") || nm.StartsWith("Cancela") ||
+            nm.StartsWith("BracoCancela") || nm.StartsWith("FaixaCancela") ||
+            nm.StartsWith("PosteCancela") || nm.StartsWith("LuzPassagem") ||
+            nm.StartsWith("Patio") || nm.StartsWith("Quadra") ||
+            nm.StartsWith("LinhaQuadra") || nm.StartsWith("Caminho") ||
+            nm.StartsWith("Txt_") || nm.StartsWith("Grama") ||
+            nm.StartsWith("Colina") || nm.StartsWith("Nuvem") ||
+            nm.StartsWith("Praca") || nm.StartsWith("Lago")) return true;
+        if (b.size.x > 80f || b.size.z > 80f) return true; // terreno/rua longa
+        if (b.min.y < -0.2f) return true; // chao/terreno abaixo do nivel da rua
+        return false;
+    }
     // Conta objetos altos intersectando o corredor do trem (teste V10).
     public static int TrainCorridorBlocked()
     {
@@ -74,16 +95,7 @@ public static class Dyn
         {
             if (r == null || !r.gameObject.activeInHierarchy) continue;
             string nm = r.gameObject.name;
-            if (nm.StartsWith("Calcada") || nm.StartsWith("MeioFio") ||
-                nm.StartsWith("Rua") || nm.StartsWith("Faixa") ||
-                nm.StartsWith("Trilho") || nm.StartsWith("Leito") ||
-                nm.StartsWith("Dormente") || nm.StartsWith("Cancela") ||
-                nm.StartsWith("BracoCancela") || nm.StartsWith("FaixaCancela") ||
-                nm.StartsWith("PosteCancela") || nm.StartsWith("LuzPassagem") ||
-                nm.StartsWith("Patio") || nm.StartsWith("Quadra") ||
-                nm.StartsWith("LinhaQuadra") || nm.StartsWith("Caminho") ||
-                nm.StartsWith("Txt_") ||
-                nm.StartsWith("Praca") || nm.StartsWith("Lago")) continue;
+            if (CorridorExempt(nm, r.bounds)) continue;
             Bounds b = r.bounds;
             if (b.size.y < 0.6f || b.min.y > 5.2f) continue; // chao ou letreiro acima do trem
             if (b.max.z > TrainZ - TrainCorridorHalf && b.min.z < TrainZ + TrainCorridorHalf &&
@@ -100,11 +112,7 @@ public static class Dyn
         {
             if (r == null) continue;
             string nm = r.gameObject.name;
-            if (nm.StartsWith("Calcada") || nm.StartsWith("MeioFio") ||
-                nm.StartsWith("Rua") || nm.StartsWith("Faixa") ||
-                nm.StartsWith("Patio") || nm.StartsWith("Quadra") ||
-                nm.StartsWith("LinhaQuadra") || nm.StartsWith("Caminho") ||
-                nm.StartsWith("Praca") || nm.StartsWith("Lago")) continue;
+            if (CorridorExempt(nm, r.bounds)) continue;
             Bounds b = r.bounds;
             if (b.size.y < 0.6f || b.min.y > 5.2f) continue;
             if (b.max.z > TrainZ - TrainCorridorHalf && b.min.z < TrainZ + TrainCorridorHalf &&
