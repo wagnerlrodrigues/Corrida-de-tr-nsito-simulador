@@ -24,7 +24,7 @@ public static class Dyn
 
     // ---------- V8: camelo ----------
     class Vendor { public Vector3 Pos; public PersonRig Rig; public float BubbleT; public int Phrase;
-        public bool Rewarded; public float HitCd; public GameObject Stall; }
+        public bool Rewarded; public float HitCd; public GameObject Stall; public float FallenT; public float NearCd; }
     static List<Vendor> vendors = new List<Vendor>();
     static readonly string[] VendorPhrases = {
         "Agua gelada, 2 reais!", "Capinha de celular, chefe!", "Olha o cafezinho!",
@@ -50,6 +50,7 @@ public static class Dyn
     static List<Vector3> policeRoute; static int policeWp;
     static float policeStopT, fleeTickT, policeSirenT;
     public static bool PoliceActive { get { return Wanted > 0 && policeCar != null && policeCar.activeSelf; } }
+    public static Vector3 PolicePos { get { return policeCar != null ? policeCar.transform.position : Vector3.zero; } }
     static Car botWantedTarget; static float botWantedT;
 
     // ---------- V8: trem ----------
@@ -57,7 +58,69 @@ public static class Dyn
     static bool trainComing, trainCrossing;
     static List<Transform> gateArms = new List<Transform>();
     static List<Renderer> crossingLights = new List<Renderer>();
-    public const float TrainZ = -100f; // corredor na borda sul das quadras (nao atravessa predios)         // linha leste-oeste entre quadras
+    // V10: z=-104 fica na faixa livre entre a borda da calcada (-107,5) e a
+    // frente dos predios da fileira z=-76 (max -101). Em z=-100 a linha
+    // cortava paredes/cercas/arvores (feedback do playtest). Alem de mover,
+    // ClearTrainCorridor remove o que ainda intersectar o corredor.
+    public const float TrainZ = -104f;
+    public const float TrainCorridorHalf = 3.4f;
+    public static int TrainCorridorCleared;
+    // Conta objetos altos intersectando o corredor do trem (teste V10).
+    public static int TrainCorridorBlocked()
+    {
+        int n = 0;
+        if (City.Root == null) return -1;
+        foreach (var r in City.Root.GetComponentsInChildren<Renderer>(true))
+        {
+            if (r == null || !r.gameObject.activeInHierarchy) continue;
+            string nm = r.gameObject.name;
+            if (nm.StartsWith("Calcada") || nm.StartsWith("MeioFio") ||
+                nm.StartsWith("Rua") || nm.StartsWith("Faixa") ||
+                nm.StartsWith("Trilho") || nm.StartsWith("Leito") ||
+                nm.StartsWith("Dormente") || nm.StartsWith("Cancela") ||
+                nm.StartsWith("BracoCancela") || nm.StartsWith("FaixaCancela") ||
+                nm.StartsWith("PosteCancela") || nm.StartsWith("LuzPassagem") ||
+                nm.StartsWith("Patio") || nm.StartsWith("Quadra") ||
+                nm.StartsWith("LinhaQuadra") || nm.StartsWith("Caminho") ||
+                nm.StartsWith("Txt_") ||
+                nm.StartsWith("Praca") || nm.StartsWith("Lago")) continue;
+            Bounds b = r.bounds;
+            if (b.size.y < 0.6f || b.min.y > 5.2f) continue; // chao ou letreiro acima do trem
+            if (b.max.z > TrainZ - TrainCorridorHalf && b.min.z < TrainZ + TrainCorridorHalf &&
+                b.max.x > -420f && b.min.x < 420f) n++;
+        }
+        return n;
+    }
+    static void ClearTrainCorridor()
+    {
+        TrainCorridorCleared = 0;
+        if (City.Root == null) return;
+        var kill = new List<GameObject>();
+        foreach (var r in City.Root.GetComponentsInChildren<Renderer>(true))
+        {
+            if (r == null) continue;
+            string nm = r.gameObject.name;
+            if (nm.StartsWith("Calcada") || nm.StartsWith("MeioFio") ||
+                nm.StartsWith("Rua") || nm.StartsWith("Faixa") ||
+                nm.StartsWith("Patio") || nm.StartsWith("Quadra") ||
+                nm.StartsWith("LinhaQuadra") || nm.StartsWith("Caminho") ||
+                nm.StartsWith("Praca") || nm.StartsWith("Lago")) continue;
+            Bounds b = r.bounds;
+            if (b.size.y < 0.6f || b.min.y > 5.2f) continue;
+            if (b.max.z > TrainZ - TrainCorridorHalf && b.min.z < TrainZ + TrainCorridorHalf &&
+                b.max.x > -420f && b.min.x < 420f)
+            {
+                // remove o objeto de topo sob a raiz da cidade (predio/prop inteiro)
+                Transform t = r.transform;
+                while (t.parent != null && t.parent != City.Root) t = t.parent;
+                // grupo grande (posto/predio composto): remove so a peca
+                if (t.GetComponentsInChildren<Renderer>(true).Length > 6)
+                    t = r.transform;
+                if (!kill.Contains(t.gameObject)) kill.Add(t.gameObject);
+            }
+        }
+        foreach (var go in kill) { Object.DestroyImmediate(go); TrainCorridorCleared++; }
+    }
     static float trainWaitRewardT; static bool trainRewarded;
     public static bool TrainActive { get { return trainComing || trainCrossing; } }
     public static float TrainTimerForTest { get { return trainTimer; } }
@@ -68,7 +131,7 @@ public static class Dyn
     public static bool KarmaActive { get { return karmaT > 0f; } }
 
     // ---------- V9: guardas / celular ----------
-    class Guard { public PersonRig Rig; public Vector3 Pos; public float WhistleCd; }
+    class Guard { public PersonRig Rig; public Vector3 Pos; public float WhistleCd; public float FallenT; public float NearCd; }
     static List<Guard> guards = new List<Guard>();
     public static int GuardCount { get { return guards.Count; } }
     public static bool PhoneOpen;
@@ -340,6 +403,7 @@ public static class Dyn
 
     static void BuildTrain()
     {
+        ClearTrainCorridor(); // V10: nenhum predio/prop no corredor
         // Linha leste-oeste em z=TrainZ (entre quadras, cruza as ruas NS).
         // Trilhos + dormentes + passagens de nivel com cancela/luzes nas ruas.
         var railMat = new Color(0.45f, 0.46f, 0.5f);
@@ -356,7 +420,7 @@ public static class Dyn
             // placa cruz de Santo Andre + luzes + cancela dos dois lados
             foreach (float side in new[] { -1f, 1f })
             {
-                Vector3 p = new Vector3(c + side * (City.RoadW / 2f + 1.2f), 0, TrainZ - 4.6f);
+                Vector3 p = new Vector3(c + side * (City.RoadW / 2f + 1.2f), 0, TrainZ - 2.2f);
                 U.Cyl(root, "PosteCancela", p + Vector3.up * 1.6f, 0.09f, 3.2f,
                     new Color(0.85f, 0.85f, 0.88f), false);
                 var lamp = U.Sph(root, "LuzPassagem", p + Vector3.up * 3.3f, 0.22f,
@@ -378,7 +442,7 @@ public static class Dyn
                 City.RegisterProp("cancela_trem", p);
             }
             U.TextDouble(root, "PARE\nOLHE\nESCUTE",
-                new Vector3(c + City.RoadW / 2f + 1.2f, 4.3f, TrainZ - 4.6f),
+                new Vector3(c + City.RoadW / 2f + 1.2f, 4.3f, TrainZ - 2.2f),
                 0.07f, Color.white, Quaternion.identity, 0.05f);
         }
         // Trem longo: locomotiva + 6 vagoes coloridos
@@ -579,6 +643,18 @@ public static class Dyn
             SpawnPolice();
         }
     }
+    // V10: infracao gravissima testemunhada (atropelar guarda) sobe o
+    // procurado na hora p/ pelo menos N estrelas e chama a viatura.
+    public const int GuardHitFine = -150;
+    public const int VendorHitFine = -100;
+    public static void ForceWanted(int stars, string why)
+    {
+        if (Wanted < stars) Wanted = Mathf.Clamp(stars, 1, 3);
+        wantedDecayT = 45f;
+        Banner("PROCURADO " + new string('*', Wanted) + " — " + why, 6f);
+        Fx(sirenClip2, 0.4f);
+        SpawnPolice();
+    }
     static void SpawnPolice()
     {
         if (policeCar == null) return;
@@ -640,8 +716,8 @@ public static class Dyn
         {
             if (icon == null) continue;
             float d = Vector3.Distance(icon.position, pp);
-            icon.gameObject.SetActive(d < 55f);
-            if (d < 55f)
+            icon.gameObject.SetActive(d < 40f);
+            if (d < 40f)
             {
                 float s = 1f + Mathf.Sin(Time.time * 5f) * 0.18f;
                 icon.localScale = Vector3.one * s;
@@ -678,8 +754,30 @@ public static class Dyn
             }
             v.Rig.BillboardBubble(Game.CameraForBubbles);
             Peds.AnimateArguing(v.Rig, d < 25f, dt);
+            if (v.FallenT > 0f)
+            {
+                v.FallenT -= dt;
+                Peds.AnimateRig(v.Rig, 0f, dt);
+                if (v.FallenT <= 0f) { v.Rig.Fallen = false; v.Rig.SetBubble("Ai... minha barraca!"); }
+                continue;
+            }
             if (!racing || Game.OnFoot) continue;
             if (v.HitCd > 0f) v.HitCd -= dt;
+            if (v.NearCd > 0f) v.NearCd -= dt;
+            // V10: atropelar o camelo (pessoa) tem reacao e consequencia
+            if (d < 1.9f && kmh > 5f)
+            {
+                v.Rig.Fallen = true; v.FallenT = 6f; v.HitCd = 20f;
+                v.Rig.SetBubble("Meu Deus! Voce me atropelou!");
+                Fx(whistleClip, 0.5f);
+                Game.AddScore(VendorHitFine, "Atropelou o camelo!");
+                if (v.Stall != null) v.Stall.transform.rotation =
+                    Quaternion.Euler(0, v.Stall.transform.eulerAngles.y, 7f);
+                continue;
+            }
+            // quase-atropelamento: ele se assusta (reacao estilo GTA)
+            if (d < 4.5f && kmh > 32f && v.NearCd <= 0f)
+            { v.NearCd = 8f; v.Rig.SetBubble("Ei! Quase me pegou!"); }
             // bater na barraca: multa + mercadoria voando (balanca a barraca)
             if (d < 2.6f && kmh > 8f && v.HitCd <= 0f)
             {
@@ -933,7 +1031,33 @@ public static class Dyn
         foreach (var g in guards)
         {
             float d = Vector3.Distance(g.Pos, pp);
+            if (g.FallenT > 0f)
+            {
+                g.FallenT -= dt;
+                Peds.AnimateRig(g.Rig, 0f, dt);
+                if (g.FallenT <= 0f)
+                { g.Rig.Fallen = false; g.Rig.SetBubble("Voce esta encrencado, motorista!"); }
+                continue;
+            }
             if (d > 80f) { g.Rig.SetBubble(null); continue; }
+            if (g.NearCd > 0f) g.NearCd -= dt;
+            // V10: atropelar o guarda TEM reacao (era o bug do playtest):
+            // ele cai, apita, multa gravissima e procurado sobe na hora.
+            if (racing && !Game.OnFoot && d < 2.0f && kmh > 5f)
+            {
+                g.Rig.Fallen = true; g.FallenT = 7f;
+                Fx(whistleClip, 0.9f);
+                g.Rig.SetBubble("Ai! Voce atropelou o guarda!");
+                Game.AddScore(GuardHitFine, "Atropelou o guarda de transito! Infracao gravissima");
+                ForceWanted(2, "atropelou o guarda! A viatura vem ai");
+                continue;
+            }
+            if (racing && !Game.OnFoot && d < 4.5f && kmh > 32f && g.NearCd <= 0f)
+            {
+                g.NearCd = 8f;
+                Fx(whistleClip, 0.7f);
+                g.Rig.SetBubble("Ei! Quase me atropelou! Devagar!");
+            }
             // guarda olha p/ o jogador e gesticula (visivel, V9)
             g.Rig.Go.transform.LookAt(new Vector3(pp.x, 0, pp.z));
             Peds.AnimateArguing(g.Rig, d < 35f, dt);
@@ -975,6 +1099,20 @@ public static class Dyn
         foreach (var j in jugglers)
         {
             float d = Vector3.Distance(j.Go.transform.position, pp);
+            if (j.Fallen)
+            {
+                j.RespawnT -= dt;
+                Peds.AnimateRig(j, 0f, dt);
+                if (j.RespawnT <= 0f) { j.Fallen = false; j.SetBubble("Ai ai... ta tudo bem, chefe"); }
+                continue;
+            }
+            if (racing && !Game.OnFoot && d < 1.9f && kmh > 5f)
+            {
+                j.Fallen = true; j.RespawnT = 6f;
+                j.SetBubble("Ai! Minhas bolinhas!");
+                Game.AddScore(VendorHitFine, "Atropelou o malabarista!");
+                continue;
+            }
             Peds.AnimateArguing(j, d < 30f, dt);
             if (d < 40f)
             {
@@ -1117,11 +1255,11 @@ public static class Dyn
         if (EventBanner != "")
         {
             var st = new GUIStyle(stMid) { alignment = TextAnchor.MiddleCenter, wordWrap = true };
-            float bw = Mathf.Min(920f, W - 80f);
+            float bw = Mathf.Min(760f, W - 80f);
             float bh = Mathf.Max(46f, st.CalcHeight(new GUIContent(EventBanner), bw - 24f) + 18f);
-            Rect_(new Rect((W - bw) / 2f, 118f, bw, bh), new Color(0.05f, 0.1f, 0.18f, 0.82f));
-            Rect_(new Rect((W - bw) / 2f, 118f, bw, 5f), new Color(0.25f, 0.8f, 0.98f));
-            Txt(new Rect((W - bw) / 2f + 12, 126f, bw - 24f, bh - 12f), EventBanner, st,
+            Rect_(new Rect((W - bw) / 2f, H - 158f, bw, bh), new Color(0.05f, 0.1f, 0.18f, 0.82f));
+            Rect_(new Rect((W - bw) / 2f, H - 158f, bw, 5f), new Color(0.25f, 0.8f, 0.98f));
+            Txt(new Rect((W - bw) / 2f + 12, H - 150f, bw - 24f, bh - 12f), EventBanner, st,
                 new Color(1f, 0.92f, 0.6f));
         }
         if (Wanted > 0)
@@ -1181,7 +1319,7 @@ public static class Dyn
         System.Action<Vector3, string, Color> sticker = (pos, label, c) =>
         {
             float d = Vector3.Distance(pos, pp);
-            if (d > 45f || shown >= 3) return;
+            if (d > 45f || shown >= 1) return;
             Vector3 sp = Game.CameraForBubbles.WorldToScreenPoint(pos + Vector3.up * 2.6f);
             if (sp.z < 0) return;
             string txt = label + "  " + Mathf.RoundToInt(d) + "m";
@@ -1192,13 +1330,13 @@ public static class Dyn
             Txt(new Rect(sx + 12, y + 5, tw - 16, 24), txt, stSmall, Color.white);
             y += 38f; shown++;
         };
-        foreach (var g in guards) sticker(g.Pos, "! Guarda de transito", new Color(0.3f, 0.55f, 1f));
-        foreach (var v in vendors) sticker(v.Pos, "! Camelo", new Color(0.98f, 0.6f, 0.15f));
-        foreach (var j in jugglers)
-            sticker(j.Go.transform.position, "E Malabarista", new Color(0.7f, 0.45f, 0.98f));
+        // V10 (limpeza): adesivo so p/ interacao acionavel, 1 por vez.
+        // Guarda/camelo ja tem "!" no mundo; adesivo deles era poluicao.
         if (PoliceActive && policeCar != null)
             sticker(policeCar.transform.position, "VIATURA - encoste p/ cooperar",
                 new Color(1f, 0.35f, 0.3f));
+        foreach (var j in jugglers)
+            sticker(j.Go.transform.position, "[E] Malabarista", new Color(0.7f, 0.45f, 0.98f));
     }
     // Garagem/personalização (V8): desenhada no menu e com carro parado.
     public static void DrawGarage(float W, float H)

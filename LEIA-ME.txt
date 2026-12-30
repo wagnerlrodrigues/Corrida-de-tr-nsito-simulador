@@ -1,5 +1,11 @@
-CORRIDA DE TRANSITO SIMULADOR - V9
+CORRIDA DE TRANSITO SIMULADOR - V10
 ==================================
+NOVIDADES V10 (limpeza e reacao): atropelar o GUARDA agora tem
+reacao (ele cai, -150 e procurado sobe na hora); linha do TREM
+nao atravessa mais parede; MINIMAPA novo estilo GTA/Forza
+(gira com voce, so o essencial); tela mais limpa (sem caixas
+duplicadas); LARGADA travada ate o verde e limite da cidade;
+print automatico sem cortar as bordas.
 NOVIDADES V9: interacoes em PAINEL 3D FLUTUANTE (acidente e
 abastecimento), VELOCIMETRO novo em arco com agulha e limite
 marcado, CELULAR do jogador [M ou clique do analogico direito]

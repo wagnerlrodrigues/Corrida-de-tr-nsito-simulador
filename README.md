@@ -180,3 +180,13 @@ Som 100% procedural (motor, buzina, multas, sirene) — nenhum arquivo de áudio
 - Multiplayer real (rede) — bots ocupam o lugar dos outros jogadores
 - Empurrar o carro sem gasolina (planeje a parada no posto — tecla G!)
 - Salvamento de recorde / campeonato entre corridas
+
+## V10 — limpeza e reação (playtest 2026-12-30)
+
+- **Atropelar guarda tem reação:** ele cai, apita, -150 (infração gravíssima) e o procurado sobe p/ 2 estrelas na hora com viatura a caminho. Camelô/malabarista atingidos também caem (-100) e levantam; quase-atropelamento assusta guarda/camelô com balão (reação estilo GTA). Ninguém morre graficamente.
+- **Linha do trem livre:** a linha saiu de z=-100 (cortava paredes/cercas) p/ z=-104, na faixa entre a borda da calçada e a frente dos prédios, e um corredor de ±3,4 m é limpo na geração (teste garante 0 objetos no caminho; letreiros acima do trem ficam).
+- **Minimapa novo (GTA/Forza):** gira com o jogador (heading-up), jogador no centro, zoom local de 270 m, rota grossa, só o próximo checkpoint numerado, polícia piscando vermelho/azul quando procurado, posto só com gasolina baixa ou GPS p/ posto, bots discretos, "N" na borda. Sem nomes de distrito/legenda/título.
+- **Menos poluição visual:** diálogo/abastecimento sem caixa duplicada (opções no painel 3D + barra fina), feed máx. 4 itens, flash só em multa grave, banner de evento embaixo e menor, chip do semáforo só quando amarelo/vermelho ou perto, sem painel de bússola, adesivo de interação só 1 acionável por vez, ícones "!" só a <40 m. Semáforo flutuante grande mantido (pedido do Wagner).
+- **Largada travada:** carro parado até o verde (antes dava p/ sair a 74 km/h no countdown); limite da cidade devolve quem sai do mapa.
+- **Print sem corte:** captura na resolução real da tela e reduz depois (antes o JPG cortava pontos/ranking/velocímetro).
+- Referências pesquisadas: GTA V (radar heading-up, polícia no minimapa, estrelas, reação de NPC), Forza Horizon (rota grossa no minimapa, HUD mínimo), NFS Heat (heat/polícia no minimapa). Adaptado sem copiar assets/marcas.

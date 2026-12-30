@@ -206,8 +206,8 @@ public static class CorridaEditor
                 Game.Player.transform.position = new Vector3(41.1f, 0.4f, -118f);
                 Game.Player.transform.rotation = Quaternion.identity;
                 City.Tick(Game.Player.transform.position);
-                cam.transform.position = new Vector3(-38f, 16f, -118f);
-                cam.transform.LookAt(new Vector3(45f, 2f, -76f));
+                cam.transform.position = new Vector3(-60f, 15f, -132f);
+                cam.transform.LookAt(new Vector3(50f, 2f, Dyn.TrainZ)); // V10: corredor do trem
             }
         }
         else if (shotMode.StartsWith("sign") || shotMode.StartsWith("shop") || shotMode.StartsWith("cp"))

@@ -281,14 +281,25 @@ public class Capture : MonoBehaviour
         yield return new WaitForEndOfFrame();
         int w, h;
         ShotSize(Screen.width, Screen.height, out w, out h);
+        // V10: captura na resolucao REAL da tela e reduz depois. Capturar
+        // direto no RT menor cortava as bordas do HUD (IMGUI desenha na
+        // resolucao da tela; o print saia sem pontos/ranking/velocimetro).
+        var rtFull = new RenderTexture(Screen.width, Screen.height, 0, RenderTextureFormat.ARGB32);
+        rtFull.Create();
         var rt = new RenderTexture(w, h, 0, RenderTextureFormat.ARGB32);
         rt.Create();
-        try { ScreenCapture.CaptureScreenshotIntoRenderTexture(rt); }
+        try
+        {
+            ScreenCapture.CaptureScreenshotIntoRenderTexture(rtFull);
+            Graphics.Blit(rtFull, rt);
+        }
         catch (Exception e)
         {
             Debug.LogWarning("[Capture] captura p/ RT falhou: " + e.Message);
+            rtFull.Release(); Destroy(rtFull);
             rt.Release(); Destroy(rt); shotPending = false; yield break;
         }
+        rtFull.Release(); Destroy(rtFull);
         AsyncGPUReadback.Request(rt, 0, TextureFormat.RGB24, req =>
         {
             try

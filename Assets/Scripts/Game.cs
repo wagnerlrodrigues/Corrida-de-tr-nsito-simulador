@@ -89,6 +89,10 @@ public class Game : MonoBehaviour
     bool falseStarted;
     List<string> feed = new List<string>(); List<float> feedT = new List<float>(); List<Color> feedC = new List<Color>();
     string flash = ""; float flashT; Color flashC = Color.white;
+    float boundsFeedCd;
+    public const float CityLimit = 402f;
+    public static Vector3 ClampToCity(Vector3 p)
+    { p.x = Mathf.Clamp(p.x, -CityLimit, CityLimit); p.z = Mathf.Clamp(p.z, -CityLimit, CityLimit); return p; }
     float overTimer, speedFineCd, noParkTimer, noParkCd, crashImmunity;
     float sidewalkTimer, sidewalkCd, cleanDist;
     string currentDistrict = ""; float districtTimer;
@@ -356,7 +360,7 @@ public class Game : MonoBehaviour
     public void StartRace()
     {
         Dyn.ResetRace();
-        State = GameState.Countdown; countdown = 3.4f; RaceStarted = false; CanDrive = true;
+        State = GameState.Countdown; countdown = 3.4f; RaceStarted = false; CanDrive = false; // V10: freio de mao ate o verde
         City.SetStartSignal(2);
         AddFeed("Circuito de " + City.Checkpoints.Length + " checkpoints - siga os arcos azuis/verdes!", Color.white);
         AddFeed("Prepare-se... espere o sinal verde!", Color.white);
@@ -384,7 +388,7 @@ public class Game : MonoBehaviour
         if (delta < 0) g.cleanDist = 0f; // infracao quebra a sequencia limpa
         g.AddFeed((delta >= 0 ? "+" : "") + delta + " " + reason, delta >= 0 ? new Color(0.45f, 1f, 0.55f) : new Color(1f, 0.45f, 0.4f));
         if (delta >= 0) g.Fx(g.chimeClip); else g.Fx(g.beepClip);
-        if (delta <= -50) { g.flash = delta + "  " + reason; g.flashC = new Color(1f, 0.35f, 0.3f); g.flashT = 2.2f; }
+        if (delta <= -100) { g.flash = delta + "  " + reason; g.flashC = new Color(1f, 0.35f, 0.3f); g.flashT = 2.2f; }
     }
     public static void BotScore(Car bot, int delta, string what)
     {
@@ -404,8 +408,8 @@ public class Game : MonoBehaviour
     void AddFeed(string txt, Color c)
     {
         if (FeedEvent != null) FeedEvent(txt);
-        feed.Add(txt); feedT.Add(6.5f); feedC.Add(c);
-        while (feed.Count > 7) { feed.RemoveAt(0); feedT.RemoveAt(0); feedC.RemoveAt(0); }
+        feed.Add(txt); feedT.Add(4.5f); feedC.Add(c);
+        while (feed.Count > 4) { feed.RemoveAt(0); feedT.RemoveAt(0); feedC.RemoveAt(0); }
     }
 
     void UpdateCheckpointBeacons()
@@ -989,7 +993,7 @@ public class Game : MonoBehaviour
             { falseStarted = true; AddScore(-50, "Queimou a largada!"); }
             if (countdown <= 0f)
             {
-                State = GameState.Racing; RaceStarted = true;
+                State = GameState.Racing; RaceStarted = true; CanDrive = true;
                 flash = "VERDE! VAI!"; flashC = new Color(0.4f, 1f, 0.5f); flashT = 1.6f;
                 Fx(chimeClip);
             }
@@ -1051,6 +1055,20 @@ public class Game : MonoBehaviour
                 if (!r.Gone && !r.Fallen && !r.IsDriver && r.Go.activeSelf &&
                     Vector3.Distance(r.Go.transform.position, Player.transform.position) < 9f)
                 { r.Fleeing = true; r.FleeTimer = 2f; r.FleeDir = (r.Go.transform.position - Player.transform.position).normalized; }
+        }
+        // V10: limite da cidade — ninguem sai do mapa (playtest: x=-527).
+        if (State == GameState.Racing || State == GameState.Countdown)
+        {
+            Vector3 pp2 = Player.transform.position;
+            Vector3 clamped = ClampToCity(pp2);
+            if (clamped != pp2)
+            {
+                Player.transform.position = clamped;
+                if (Player.Speed > 6f) Player.Speed = 6f;
+                if (boundsFeedCd <= 0f)
+                { boundsFeedCd = 6f; AddFeed("Limite da cidade! Volte p/ o circuito.", new Color(1f, 0.75f, 0.4f)); }
+            }
+            boundsFeedCd -= dt;
         }
         UpdateCamera(dt);
         prevPlayerPos = Player.transform.position;
@@ -2049,24 +2067,18 @@ public class Game : MonoBehaviour
         FitLabel(GpsHintRect(W), gpsToStation ? "[G/LB] voltar p/ corrida" : "[G/LB] GPS p/ posto",
             new GUIStyle(small) { alignment = TextAnchor.MiddleCenter }, new Color(0.85f, 0.88f, 0.95f));
         // Indicador do proximo semaforo da sua aproximacao
-        if (nextLightState >= 0 && State == GameState.Racing)
+        if (nextLightState >= 0 && State == GameState.Racing &&
+            (nextLightState > 0 || nextLightDist < 55f))
         {
             Color[] lc = { new Color(0.25f, 0.95f, 0.35f), new Color(1f, 0.78f, 0.1f), new Color(1f, 0.2f, 0.18f) };
             string[] ln = { "VERDE", "AMARELO", "VERMELHO" };
-            Panel(new Rect(W / 2f - 160, 122, 320, 40), new Color(0, 0, 0, 0.5f));
-            Panel(new Rect(W / 2f - 144, 130, 24, 24), lc[nextLightState]);
-            FitLabel(new Rect(W / 2f - 112, 128, 264, 28),
-                "Sinal " + ln[nextLightState] + " (" + Mathf.RoundToInt(nextLightDist) + " m)", mid, lc[nextLightState]);
+            Panel(new Rect(W / 2f - 105, 118, 210, 34), new Color(0, 0, 0, 0.45f));
+            Panel(new Rect(W / 2f - 95, 125, 20, 20), lc[nextLightState]);
+            FitLabel(new Rect(W / 2f - 68, 122, 168, 26),
+                ln[nextLightState] + " " + Mathf.RoundToInt(nextLightDist) + " m", mid, lc[nextLightState]);
         }
-        // Bussola: rumo atual do carro/personagem
-        float headingYaw = (OnFoot && driver != null ? driver.Go.transform : Player.transform).eulerAngles.y;
-        Panel(new Rect(W / 2f + 168, 10, 136, 64), new Color(0, 0, 0, 0.5f));
-        FitLabel(new Rect(W / 2f + 172, 14, 128, 30), "RUMO " + CompassLabel(headingYaw),
-            new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter }, new Color(0.55f, 0.95f, 0.65f));
-        FitLabel(new Rect(W / 2f + 172, 44, 128, 24), Mathf.RoundToInt(((headingYaw % 360f) + 360f) % 360f) + " graus (N=0)",
-            new GUIStyle(small) { alignment = TextAnchor.MiddleCenter }, Color.white);
         Dyn.DrawSpeedometer(W, H); // velocimetro bonito V9 (arco+agulha+limite+gasolina)
-        DrawMinimap(14, H - 274, 260);
+        DrawMinimap(14, H - 254, 240);
         if (flashT > 0f)
         {
             var flashStyle = new GUIStyle(big) { alignment = TextAnchor.MiddleCenter, fontSize = 44 };
@@ -2126,111 +2138,125 @@ public class Game : MonoBehaviour
         return "";
     }
 
+    // V10: minimapa estilo GTA/Forza — girando com o jogador (heading-up),
+    // jogador no centro, zoom local, poucos icones com hierarquia:
+    // rota > proximo checkpoint > policia (se procurado) > posto (se
+    // gasolina baixa ou GPS p/ posto) > bots. Sem nomes de distrito,
+    // sem legenda, sem titulo. Norte vira um "N" na borda.
+    public const float MinimapViewRadius = 270f; // metros do centro a borda
     void DrawMinimap(float x, float y, float size)
     {
-        // Moldura + fundo legivel (norte sempre p/ cima)
-        Panel(new Rect(x - 3, y - 3, size + 6, size + 6), new Color(0.9f, 0.92f, 0.95f, 0.9f));
-        Panel(new Rect(x, y, size, size), new Color(0.13f, 0.26f, 0.16f, 0.92f));
-        float wh = City.WorldHalf;
-        System.Func<Vector3, Vector2> map = v => new Vector2(
-            x + (v.x + wh) / (2f * wh) * size, y + size - (v.z + wh) / (2f * wh) * size);
-        // Tinta dos distritos por quarteirao
-        float cell = size * City.Spacing / (2f * wh);
-        for (int bx = 0; bx < 9; bx++) for (int bz = 0; bz < 9; bz++)
+        Vector2 center = new Vector2(x + size / 2f, y + size / 2f);
+        float heading = Player.transform.eulerAngles.y * Mathf.Deg2Rad;
+        float cos = Mathf.Cos(heading), sin = Mathf.Sin(heading);
+        float scale = (size / 2f) / MinimapViewRadius;
+        Vector3 pp = Player.transform.position;
+        System.Func<Vector3, Vector2> map = v =>
         {
-            Vector2 c0 = map(new Vector3(City.BlockCenters[bx] - City.Spacing / 2f, 0,
-                                         City.BlockCenters[bz] + City.Spacing / 2f));
-            Color tint = City.DistrictTint(City.DistrictCharAtBlock(bx, bz));
-            tint.a = 0.34f;
-            Panel(new Rect(c0.x, c0.y, cell, cell), tint);
-        }
+            float dx = v.x - pp.x, dz = v.z - pp.z;
+            // gira o mundo p/ o rumo do jogador ficar p/ cima
+            float rx = dx * cos - dz * sin;
+            float rz = dx * sin + dz * cos;
+            return new Vector2(center.x + rx * scale, center.y - rz * scale);
+        };
+        System.Func<Vector2, bool> inside = q =>
+            q.x > x + 4 && q.x < x + size - 4 && q.y > y + 4 && q.y < y + size - 4;
+        Panel(new Rect(x - 3, y - 3, size + 6, size + 6), new Color(0.85f, 0.88f, 0.92f, 0.85f));
+        Panel(new Rect(x, y, size, size), new Color(0.10f, 0.13f, 0.16f, 0.92f));
+        // ruas (linhas claras, so as que cruzam a vista)
+        Color roadC = new Color(0.62f, 0.66f, 0.72f, 0.9f);
         foreach (float c in City.Coords)
         {
-            Vector2 a = map(new Vector3(c, 0, -wh)), b = map(new Vector3(c, 0, wh));
-            Panel(new Rect(a.x - 1.5f, b.y, 3, a.y - b.y), new Color(0.5f, 0.5f, 0.54f));
-            Vector2 d = map(new Vector3(-wh, 0, c)), e = map(new Vector3(wh, 0, c));
-            Panel(new Rect(d.x, d.y - 1.5f, e.x - d.x, 3), new Color(0.5f, 0.5f, 0.54f));
+            DrawMapLine(map(new Vector3(c, 0, pp.z - MinimapViewRadius * 1.5f)),
+                        map(new Vector3(c, 0, pp.z + MinimapViewRadius * 1.5f)),
+                        x, y, size, 5f, roadC);
+            DrawMapLine(map(new Vector3(pp.x - MinimapViewRadius * 1.5f, 0, c)),
+                        map(new Vector3(pp.x + MinimapViewRadius * 1.5f, 0, c)),
+                        x, y, size, 5f, roadC);
         }
-        // Manchas de TRANSITO INTENSO (intensidade real dos NPCs na zona)
+        // congestionamento: mancha suave, sem borda nem legenda
         for (int zi = 0; zi < City.CongestionZones.Length; zi++)
         {
             var z = City.CongestionZones[zi];
-            Vector2 tl = map(new Vector3(z.Center.x - z.Size.x / 2f, 0, z.Center.z + z.Size.y / 2f));
-            float wpx = z.Size.x / (2f * wh) * size, hpx = z.Size.y / (2f * wh) * size;
+            Vector2 q = map(z.Center);
+            if (!inside(q)) continue;
             float inten = zi < congestionIntensity.Length ? congestionIntensity[zi] : 0.5f;
-            Panel(new Rect(tl.x, tl.y, wpx, hpx),
-                new Color(1f, 0.42f, 0.1f, 0.22f + inten * 0.4f));
-            Panel(new Rect(tl.x, tl.y, wpx, 2), new Color(1f, 0.35f, 0.08f, 0.85f));
-            Panel(new Rect(tl.x, tl.y + hpx - 2, wpx, 2), new Color(1f, 0.35f, 0.08f, 0.85f));
+            float wpx = z.Size.x * scale, hpx = z.Size.y * scale;
+            Panel(new Rect(q.x - wpx / 2f, q.y - hpx / 2f, wpx, hpx),
+                new Color(1f, 0.42f, 0.1f, 0.10f + inten * 0.16f));
         }
-        // ROTA do GPS desenhada no mapa (azul corrida / laranja posto)
+        // rota do GPS (linha grossa, estilo Forza)
         if (gpsRoute != null && gpsRoute.Count > 0)
         {
-            Color routeC = gpsToStation ? new Color(1f, 0.62f, 0.15f) : new Color(0.25f, 0.9f, 1f);
-            Vector2 prev = map(Player.transform.position);
+            Color routeC = gpsToStation ? new Color(1f, 0.62f, 0.15f) : new Color(0.2f, 0.85f, 1f);
+            Vector2 prev = center;
             foreach (var wp in gpsRoute)
             {
                 Vector2 cur = map(wp);
-                float segLen = Vector2.Distance(prev, cur);
-                int steps = Mathf.Max(1, Mathf.CeilToInt(segLen / 4f));
-                for (int i = 0; i <= steps; i++)
-                {
-                    Vector2 pt = Vector2.Lerp(prev, cur, i / (float)steps);
-                    Panel(new Rect(pt.x - 2.5f, pt.y - 2.5f, 5, 5), routeC);
-                }
+                DrawMapLine(prev, cur, x, y, size, 6f, routeC);
                 prev = cur;
             }
-            Panel(new Rect(prev.x - 5, prev.y - 5, 10, 10), routeC); // destino da rota
         }
-        foreach (var st in City.Stations)
-        { Vector2 p = map(st.ParkPos); Panel(new Rect(p.x - 5, p.y - 5, 10, 10), new Color(1f, 0.55f, 0.15f)); }
-        var cpStyle = new GUIStyle(small) { fontSize = 13, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-        for (int i = 0; i < City.Checkpoints.Length; i++)
+        // posto: so quando importa (gasolina baixa ou rota p/ posto)
+        if (gpsToStation || Player.Fuel < 35f)
         {
-            Vector2 p = map(City.Checkpoints[i]);
-            Color c = i < Player.CheckpointIndex ? new Color(0.5f, 0.5f, 0.52f)
-                : i == Player.CheckpointIndex ? new Color(0.3f, 1f, 0.45f) : new Color(0.35f, 0.65f, 1f);
-            Panel(new Rect(p.x - 7, p.y - 7, 14, 14), c);
-            Label(new Rect(p.x - 10, p.y - 9, 20, 18), (i + 1).ToString(), cpStyle, Color.black);
+            Station best = null; float bd = 1e9f;
+            foreach (var st in City.Stations)
+            { float d = Vector3.Distance(st.ParkPos, pp); if (d < bd) { bd = d; best = st; } }
+            if (best != null) DrawMapDot(map(best.ParkPos), x, y, size, 11f,
+                new Color(1f, 0.55f, 0.15f), "P");
         }
-        Vector2 f = map(City.FinishPos);
-        Panel(new Rect(f.x - 7, f.y - 7, 14, 14), Color.white);
-        Panel(new Rect(f.x - 3.5f, f.y - 3.5f, 7, 7), Color.black);
+        // bots: pontinhos discretos
         Color[] botC = { new Color(0.92f,0.3f,0.35f), new Color(0.98f,0.75f,0.15f), new Color(0.7f,0.5f,1f) };
         for (int i = 0; i < Bots.Count; i++)
-        { Vector2 p = map(Bots[i].transform.position); Panel(new Rect(p.x - 4, p.y - 4, 8, 8), botC[i % 3]); }
-        // Jogador: seta girando conforme o rumo (norte p/ cima)
-        Vector2 pp = map(Player.transform.position);
-        float heading = Player.transform.eulerAngles.y;
-        DrawRotatedTexture(new Rect(pp.x - 10, pp.y - 10, 20, 20), arrowTex,
-            heading, new Color(0.35f, 0.8f, 1f));
-        // Rosa dos ventos / orientacao geografica nas bordas
-        var card = new GUIStyle(mid) { fontSize = 17, alignment = TextAnchor.MiddleCenter };
-        Label(new Rect(x + size / 2f - 14, y + 1, 28, 22), "N", card, new Color(1f, 0.45f, 0.4f));
-        Label(new Rect(x + size / 2f - 14, y + size - 23, 28, 22), "S", card, Color.white);
-        Label(new Rect(x + size - 26, y + size / 2f - 11, 24, 22), "L", card, Color.white);
-        Label(new Rect(x + 2, y + size / 2f - 11, 24, 22), "O", card, Color.white);
-        FitLabel(new Rect(x + 6, y + 2, size - 12, 20),
-            gpsToStation ? "MAPA - rota p/ POSTO (laranja)" : "MAPA - rota azul, CP verde numerado",
-            new GUIStyle(small) { fontSize = 13, fontStyle = FontStyle.Bold }, Color.white);
-        // Nomes dos distritos + legenda do congestionamento
-        var dist = new GUIStyle(small) { fontSize = 11, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleCenter };
-        Vector2 pUni = map(new Vector3(-266f, 0, 304f));
-        Vector2 pCen = map(new Vector3(38f, 0, 266f));
-        Vector2 pPar = map(new Vector3(266f, 0, 304f));
-        Vector2 pCom = map(new Vector3(-190f, 0, -38f));
-        Vector2 pInd = map(new Vector3(266f, 0, -228f));
-        Vector2 pRes = map(new Vector3(-228f, 0, -228f));
-        Color distC = new Color(1f, 1f, 1f, 0.92f);
-        FitLabel(new Rect(pUni.x - 42, pUni.y - 8, 84, 16), "UNIVERSIDADE", dist, distC);
-        Label(new Rect(pCen.x - 30, pCen.y - 8, 60, 16), "CENTRO", dist, distC);
-        Label(new Rect(pPar.x - 30, pPar.y - 8, 60, 16), "PARQUE", dist, distC);
-        Label(new Rect(pCom.x - 36, pCom.y - 8, 72, 16), "COMERCIAL", dist, distC);
-        Label(new Rect(pInd.x - 36, pInd.y - 8, 72, 16), "INDUSTRIAL", dist, distC);
-        FitLabel(new Rect(pRes.x - 40, pRes.y - 8, 80, 16), "RESIDENCIAL", dist, distC);
-        Panel(new Rect(x + 6, y + size - 20, 12, 10), new Color(1f, 0.42f, 0.1f, 0.8f));
-        FitLabel(new Rect(x + 21, y + size - 22, 150, 16), "= trânsito intenso",
-            new GUIStyle(small) { fontSize = 12, fontStyle = FontStyle.Bold }, Color.white);
+        {
+            Vector2 q = map(Bots[i].transform.position);
+            if (inside(q)) Panel(new Rect(q.x - 3.5f, q.y - 3.5f, 7, 7), botC[i % 3]);
+        }
+        // policia: pisca vermelho/azul quando procurado (estilo GTA)
+        if (Dyn.PoliceActive)
+        {
+            Color pc = (Time.time * 3f) % 1f < 0.5f
+                ? new Color(1f, 0.2f, 0.2f) : new Color(0.25f, 0.45f, 1f);
+            DrawMapDot(map(Dyn.PolicePos), x, y, size, 13f, pc, "!");
+        }
+        // objetivo: proximo checkpoint (ou chegada), com seta na borda se longe
+        Vector3 target = Player.CheckpointIndex < City.Checkpoints.Length
+            ? City.Checkpoints[Player.CheckpointIndex] : City.FinishPos;
+        string tLabel = Player.CheckpointIndex < City.Checkpoints.Length
+            ? (Player.CheckpointIndex + 1).ToString() : "F";
+        DrawMapDot(map(target), x, y, size, 17f, new Color(0.3f, 1f, 0.45f), tLabel);
+        // jogador no centro, seta p/ cima (o mapa gira, nao ele)
+        DrawRotatedTexture(new Rect(center.x - 11, center.y - 11, 22, 22), arrowTex,
+            0f, new Color(0.35f, 0.8f, 1f));
+        // "N" na borda, na direcao do norte real
+        Vector2 nDir = new Vector2(-sin, -cos);
+        Vector2 nPos = center + nDir * (size / 2f - 16f);
+        Label(new Rect(nPos.x - 12, nPos.y - 11, 24, 22), "N",
+            new GUIStyle(mid) { fontSize = 17, alignment = TextAnchor.MiddleCenter },
+            new Color(1f, 0.45f, 0.4f));
+    }
+    // Linha recortada na caixa do minimapa (pontos a cada ~4 px).
+    void DrawMapLine(Vector2 a, Vector2 b, float x, float y, float size, float thick, Color c)
+    {
+        float len = Vector2.Distance(a, b);
+        int steps = Mathf.Max(1, Mathf.CeilToInt(len / 4f));
+        for (int i = 0; i <= steps; i++)
+        {
+            Vector2 q = Vector2.Lerp(a, b, i / (float)steps);
+            if (q.x < x + 2 || q.x > x + size - 2 || q.y < y + 2 || q.y > y + size - 2) continue;
+            Panel(new Rect(q.x - thick / 2f, q.y - thick / 2f, thick, thick), c);
+        }
+    }
+    // Icone com rotulo; fora da vista vira marcador preso na borda.
+    void DrawMapDot(Vector2 q, float x, float y, float size, float d, Color c, string label)
+    {
+        q.x = Mathf.Clamp(q.x, x + d / 2f + 2f, x + size - d / 2f - 2f);
+        q.y = Mathf.Clamp(q.y, y + d / 2f + 2f, y + size - d / 2f - 2f);
+        Panel(new Rect(q.x - d / 2f, q.y - d / 2f, d, d), c);
+        Label(new Rect(q.x - 12, q.y - 10, 24, 20), label,
+            new GUIStyle(small) { fontSize = 13, fontStyle = FontStyle.Bold,
+                alignment = TextAnchor.MiddleCenter }, Color.black);
     }
 
     void DrawPause(float W, float H)
@@ -2244,33 +2270,26 @@ public class Game : MonoBehaviour
     }
     void DrawDialogue(float W, float H)
     {
-        float bw = Mathf.Min(700f, W - 80f), bx = (W - bw) / 2f, by = H * 0.60f;
-        Panel(new Rect(bx - 20, by - 16, bw + 40, 218), new Color(0.1f, 0.08f, 0.06f, 0.92f));
-        FitLabel(new Rect(bx, by, bw, 40), "ACIDENTE! Os motoristas desceram e estao discutindo...", mid, new Color(1f, 0.8f, 0.4f));
-        if (dlgPhase == 1)
-        {
-            Label(new Rect(bx, by + 44, bw, 34), "Resolva rapido! (" + Mathf.CeilToInt(dlgTimer) + "s)", small, Color.white);
-            WrapLabel(new Rect(bx, by + 84, bw, 110),
-                "[1 / A-X] Pedir desculpas e resolver na boa  (+" + ScoreApologize + ")\n" +
-                "[2 / X-Quadrado] Culpar o outro motorista  (-40, vira briga)\n" +
-                "[3 / Y-Triangulo] Chamar a policia  (-20, multa dos dois)", mid, Color.white);
-        }
-        else
-            Label(new Rect(bx, by + 52, bw, 60),
-                dlgPhase == 0 ? "Descendo dos carros..." :
-                dlgPhase == 2 ? "Resolvendo a discussao..." : "Cada um voltando p/ seu carro...",
-                mid, Color.white);
+        // V10: opcoes vivem no painel 3D flutuante; aqui so uma barra fina
+        // de confirmacao (antes a caixa IMGUI duplicava o painel).
+        string txt = dlgPhase == 1
+            ? "[1] Desculpas (+" + ScoreApologize + ")   [2] Culpar (-40)   [3] Policia (-20)   " + Mathf.CeilToInt(dlgTimer) + "s"
+            : dlgPhase == 0 ? "Descendo dos carros..." :
+              dlgPhase == 2 ? "Resolvendo a discussao..." : "Voltando p/ os carros...";
+        float bw = Mathf.Min(760f, W - 60f);
+        Panel(new Rect((W - bw) / 2f, H - 64f, bw, 42f), new Color(0.08f, 0.06f, 0.04f, 0.85f));
+        FitLabel(new Rect((W - bw) / 2f + 10f, H - 56f, bw - 20f, 28f), txt,
+            new GUIStyle(mid) { alignment = TextAnchor.MiddleCenter }, new Color(1f, 0.85f, 0.5f));
     }
     void DrawFuelGame(float W, float H)
     {
-        float bw = Mathf.Min(700f, W - 80f), bx = (W - bw) / 2f, by = H * 0.55f;
-        Panel(new Rect(bx - 20, by - 16, bw + 40, 190), new Color(0.06f, 0.1f, 0.08f, 0.92f));
-        FitLabel(new Rect(bx, by, bw, 40), "ABASTECENDO... [E / A-X] para na zona VERDE - [B/Circulo ou Esc] cancela", mid, Color.white);
-        Panel(new Rect(bx, by + 60, bw, 34), new Color(0.85f, 0.25f, 0.2f));
-        Panel(new Rect(bx + bw * 0.28f, by + 60, bw * 0.44f, 34), new Color(0.95f, 0.8f, 0.25f));
-        Panel(new Rect(bx + bw * 0.41f, by + 60, bw * 0.18f, 34), new Color(0.3f, 0.85f, 0.4f));
-        Panel(new Rect(bx + bw * fuelMarker - 4, by + 52, 8, 50), Color.white);
-        FitLabel(new Rect(bx, by + 108, bw, 30), "Verde = tanque cheio - Amarelo = 70% - Vermelho = 40%   ([B] ou Esc cancela)", small, Color.white);
+        // V10: explicacao no painel 3D; aqui so a barra do marcador.
+        float bw = Mathf.Min(620f, W - 80f), bx = (W - bw) / 2f, by = H - 92f;
+        Panel(new Rect(bx - 14, by - 12, bw + 28, 66), new Color(0.05f, 0.08f, 0.06f, 0.88f));
+        Panel(new Rect(bx, by, bw, 30), new Color(0.85f, 0.25f, 0.2f));
+        Panel(new Rect(bx + bw * 0.28f, by, bw * 0.44f, 30), new Color(0.95f, 0.8f, 0.25f));
+        Panel(new Rect(bx + bw * 0.41f, by, bw * 0.18f, 30), new Color(0.3f, 0.85f, 0.4f));
+        Panel(new Rect(bx + bw * fuelMarker - 4, by - 6, 8, 42), Color.white);
     }
     void DrawFinished(float W, float H)
     {
@@ -2357,6 +2376,7 @@ public class Game : MonoBehaviour
         RunCaptureTests();
         RunV7Tests();
         RunV89Tests();
+        RunV10Tests();
         State = GameState.Racing; RaceStarted = true; CanDrive = true;
         City.SetStartSignal(0);
         if (TestMode == "ambulance")
@@ -2880,6 +2900,27 @@ public class Game : MonoBehaviour
         ResetOrbit();
         TestAssert(RenderSettings.skybox != null,
             "V7 ceu: skybox ativo (" + (City.HdriSkyActive ? "HDRI CC0 Poly Haven" : "gradiente procedural (fallback)") + ")");
+    }
+    // V10: guarda reage, corredor do trem livre, largada travada, limite.
+    void RunV10Tests()
+    {
+        TestAssert(Dyn.TrainCorridorBlocked() == 0,
+            "V10 trem: corredor livre, 0 objetos no caminho (limpos=" + Dyn.TrainCorridorCleared + ")");
+        TestAssert(Mathf.Abs(Dyn.TrainZ - (-104f)) < 0.01f,
+            "V10 trem: linha z=" + Dyn.TrainZ + " na faixa livre entre calcada e predios");
+        TestAssert(Dyn.GuardHitFine <= -100,
+            "V10 guarda: atropelar custa " + Dyn.GuardHitFine + " + procurado");
+        int w0 = Dyn.Wanted;
+        Dyn.ForceWanted(2, "teste");
+        TestAssert(Dyn.Wanted >= 2, "V10 guarda: procurado sobe na hora (" + Dyn.Wanted + " estrelas)");
+        Dyn.Wanted = w0;
+        Vector3 cl = ClampToCity(new Vector3(-527f, 0, 999f));
+        TestAssert(cl.x >= -CityLimit && cl.z <= CityLimit,
+            "V10 limite: posicao fora da cidade volta p/ dentro (" + cl.x + "," + cl.z + ")");
+        TestAssert(ClampToCity(new Vector3(10f, 0, -20f)) == new Vector3(10f, 0, -20f),
+            "V10 limite: dentro da cidade nao mexe");
+        TestAssert(MinimapViewRadius >= 200f && MinimapViewRadius <= 340f,
+            "V10 minimapa: zoom local heading-up raio " + MinimapViewRadius + " m");
     }
     // Cenas p/ screenshot V7: ponto de onibus na calcada e camera orbitando.
     public void SetupV7Shot(string which)

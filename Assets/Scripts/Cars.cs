@@ -360,7 +360,7 @@ public class Car : MonoBehaviour
         bool raceRunning = Game.State == GameState.Racing || Game.State == GameState.Dialogue || Game.State == GameState.FuelGame;
         if (Frozen || Game.State == GameState.Menu || Game.State == GameState.Paused ||
             (Game.State == GameState.Finished && Game.TestMode == null) ||
-            (Game.State == GameState.Countdown && !IsPlayer))
+            Game.State == GameState.Countdown) // V10: todos travados ate o verde (playtest: 74 km/h no countdown)
         {
             Speed = Mathf.MoveTowards(Speed, 0f, 18f * dt);
         }
